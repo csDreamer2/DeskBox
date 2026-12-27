@@ -7,6 +7,43 @@ public enum Material: String, Codable, CaseIterable, Sendable {
     case clear = "透明"
 }
 
+public enum IconSize: String, CaseIterable, Codable, Sendable {
+    case small = "小"
+    case medium = "中"
+    case large = "大"
+    public var points: CGFloat {
+        switch self {
+        case .small: 32
+        case .medium: 48
+        case .large: 64
+        }
+    }
+    public var rowHeight: CGFloat { points + 32 }
+}
+
+public struct Preferences: Codable, Sendable {
+    public var glassTransparency = 65
+    public var size = CGSize(width: 360, height: 240)
+    public var style = Material.clear
+    public var icons = IconSize.medium
+
+    public init() {}
+    public mutating func remember(_ box: Box) {
+        if box.relativeFrame.width > 0 && box.relativeFrame.height > 0 { size = box.relativeFrame.size }
+        style = box.style
+        icons = box.iconSize
+    }
+    public func prepare(_ box: inout Box, in bounds: CGRect, avoiding occupied: [CGRect], display: String) {
+        box.style = style
+        box.iconSize = icons
+        let proposed = CGRect(
+            x: (bounds.midX - size.width / 2).rounded(), y: (bounds.midY - size.height / 2).rounded(),
+            width: size.width, height: size.height)
+        box.record(
+            frame: Layout.place(proposed, in: bounds, avoiding: occupied), in: bounds, display: display)
+    }
+}
+
 public enum Edge: CaseIterable, Sendable {
     case left, right, bottom, top, bottomLeft, bottomRight, topLeft, topRight
 
@@ -113,8 +150,8 @@ public enum Layout {
         return boundary > original ? boundary - 1 : boundary
     }
 
-    public static func columns(width: CGFloat) -> Int {
-        max(1, Int((width - 16) / 84))
+    public static func columns(width: CGFloat, icons: IconSize = .medium) -> Int {
+        max(1, Int((width - 16) / (icons.points + 36)))
     }
 }
 
@@ -122,7 +159,12 @@ public struct Box: Codable, Identifiable, Sendable {
     public let id: UUID
     public var name: String
     public var bookmark: Data
-    public var style: Material = .glass
+    public var style: Material = .clear
+    private var icons: IconSize?
+    public var iconSize: IconSize {
+        get { icons ?? .medium }
+        set { icons = newValue }
+    }
     public var display = ""
     public var relativeFrame: CGRect = .zero
     public var order: [String] = []

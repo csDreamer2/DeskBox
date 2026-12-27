@@ -20,21 +20,30 @@ public struct Storage: Sendable {
     private struct State: Codable {
         var version = 1
         var boxes: [Box]
+        var preferences: Preferences?
     }
 
-    public func load() throws -> [Box] {
+    public func load() throws -> [Box] { try loadLayout().boxes }
+
+    public func loadLayout() throws -> (boxes: [Box], preferences: Preferences) {
         let data: Data
-        do { data = try Data(contentsOf: config) } catch CocoaError.fileReadNoSuchFile { return [] }
+        do { data = try Data(contentsOf: config) } catch CocoaError.fileReadNoSuchFile {
+            return ([], Preferences())
+        }
         let state = try JSONDecoder().decode(State.self, from: data)
         guard state.version == 1, Set(state.boxes.map(\.id)).count == state.boxes.count else {
             throw BoxError("布局版本或内容无效，原配置已保留。")
         }
-        return state.boxes
+        var preferences = state.preferences ?? Preferences()
+        if state.preferences == nil, let last = state.boxes.last { preferences.remember(last) }
+        preferences.glassTransparency = min(100, max(0, preferences.glassTransparency))
+        return (state.boxes, preferences)
     }
 
-    public func save(_ boxes: [Box]) throws {
+    public func save(_ boxes: [Box], preferences: Preferences? = nil) throws {
         try files.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(State(boxes: boxes)).write(to: config, options: .atomic)
+        try JSONEncoder().encode(State(boxes: boxes, preferences: preferences)).write(
+            to: config, options: .atomic)
     }
 
     private func checkDirectory(_ url: URL) throws {

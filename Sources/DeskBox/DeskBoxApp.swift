@@ -7,7 +7,10 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
     private var launchPanel: LaunchPanel?
     private lazy var login = LoginItem(isolated: isolated)
     private var statusItem: NSStatusItem?
-    private var boxes: [BoxController] = []
+    private(set) var boxes: [BoxController] = []
+    private(set) var preferences = Preferences()
+    private var settings: SettingsPanel?
+
     private var ready = false
     private var notice: Task<Void, Never>?
     private let smoke = CommandLine.arguments.contains("--smoke-test")
@@ -56,6 +59,7 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "找回盒子", action: #selector(revealBoxes), keyEquivalent: "").target = self
         menu.addItem(withTitle: "打开收纳目录", action: #selector(openRoot), keyEquivalent: "").target = self
         menu.addItem(.separator())
+        menu.addItem(withTitle: "设置…", action: #selector(showSettings), keyEquivalent: ",").target = self
         menu.delegate = login
         menu.addItem(login.item)
         menu.addItem(.separator())
@@ -82,7 +86,9 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
             }
         #endif
         do {
-            let records = try storage.load()
+            let layout = try storage.loadLayout()
+            preferences = layout.preferences
+            let records = layout.boxes
             var originalFrames = [CGRect]()
             for record in records {
                 let controller = autoreleasepool { BoxController(box: record, app: self) }
@@ -131,6 +137,27 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
         #endif
     }
 
+    func peers(of owner: BoxController) -> [CGRect] {
+        boxes.compactMap { $0 !== owner && $0.window.isVisible ? $0.window.frame : nil }
+    }
+
+    func remember(_ box: Box) {
+        preferences.remember(box)
+        save()
+    }
+
+    @objc func showSettings() {
+        if settings == nil { settings = SettingsPanel(app: self) }
+        settings?.present()
+    }
+
+    func setGlassTransparency(_ value: Int) {
+        preferences.glassTransparency = min(100, max(0, value))
+        for controller in boxes where controller.box.style == .glass {
+            controller.view.refreshGlass()
+        }
+    }
+
     private func showLauncher() {
         guard ready else { return }
         if launchPanel == nil { launchPanel = LaunchPanel(app: self) }
@@ -175,9 +202,9 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
             var box = try storage.create()
             let screen = NSScreen.underPointer
             let bounds = screen.visibleFrame
-            let proposed = CGRect(x: bounds.midX - 180, y: bounds.midY - 120, width: 360, height: 240)
-            let frame = Layout.place(proposed, in: bounds, avoiding: boxes.map { $0.expandedFrame })
-            box.record(frame: frame, in: bounds, display: screen.displayKey)
+            preferences.prepare(
+                &box, in: bounds, avoiding: boxes.map { $0.expandedFrame }, display: screen.displayKey)
+            preferences.remember(box)
             launchPanel?.orderOut(nil)
             let controller = BoxController(box: box, app: self)
             boxes.append(controller)
@@ -219,7 +246,7 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
 
     func save() {
         guard ready else { return }
-        do { try storage.save(boxes.map(\.box)) } catch { report(error) }
+        do { try storage.save(boxes.map(\.box), preferences: preferences) } catch { report(error) }
     }
 
     private func report(_ error: Error) {
@@ -232,6 +259,7 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
     }
 
     @objc private func appearanceChanged() {
+        settings?.updatePreview()
         for controller in boxes { controller.view.apply(controller.box.style) }
     }
 
@@ -269,6 +297,7 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        settings?.saveIfNeeded()
         for controller in boxes { controller.close() }
         if isolated { try? FileManager.default.removeItem(at: scratch) }
     }
@@ -476,7 +505,7 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
             first.view.layoutSubtreeIfNeeded()
             first.window.displayIfNeeded()
             guard first.box.style == style, first.window.isVisible, second.window.isVisible,
-                first.window.frame == initial, second.window.frame == other, second.box.style == .glass,
+                first.window.frame == initial, second.window.frame == other, second.box.style == .clear,
                 list.window === first.window, !list.isHiddenOrHasHiddenAncestor,
                 !first.view.title.isHiddenOrHasHiddenAncestor, !second.view.hint.isHiddenOrHasHiddenAncestor,
                 !list.visibleRect.isEmpty, list.visibleItems().count == 1,
@@ -489,6 +518,9 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
                     first.window.convertPoint(toScreen: list.convert(CGPoint(x: 50, y: 36), to: nil)))
             else { throw BoxError("切换外观改变了图标的层级、位置或可见性") }
         }
+        #if DEBUG
+            try checkCustomization(first, second)
+        #endif
         first.change(NSMenuItem(title: Material.clear.rawValue, action: nil, keyEquivalent: ""))
         second.toggleCollapse()
         guard second.view.hint.isHidden, second.view.symbol.isHidden,

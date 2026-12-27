@@ -8,7 +8,7 @@ A native Mac desktop organizer for files and app shortcuts. Built with Swift and
 
 [下载安装包](https://github.com/csDreamer2/DeskBox/releases/latest) · [从源码构建](#从源码构建) · [性能实测](#性能实测) · [MIT](LICENSE)
 
-**macOS 26+ · Apple Silicon · 0.6.0**
+**macOS 26+ · Apple Silicon · 0.7.0**
 
 </div>
 
@@ -21,9 +21,9 @@ A native Mac desktop organizer for files and app shortcuts. Built with Swift and
 
 ## 安装与首次使用
 
-1. 从 [GitHub Releases](https://github.com/csDreamer2/DeskBox/releases) 下载 `DeskBox-0.6.0-arm64.dmg`。更新前请先从菜单栏退出旧版。
+1. 从 [GitHub Releases](https://github.com/csDreamer2/DeskBox/releases) 下载 `DeskBox-0.7.0-arm64.dmg`。更新前请先从菜单栏退出旧版。
 2. 双击镜像，把 **DeskBox** 拖到 **Applications（应用程序）**，推出镜像后从「应用程序」打开。应用采用本地临时签名，未做 Apple 公证。若系统阻止打开，可按下文从源码构建。
-3. 点击「新建盒子」，输入名称后按回车。关闭启动面板后，DeskBox 留在屏幕顶部菜单栏，Dock 不显示图标。在全屏应用中请先切回普通桌面。
+3. 点击「新建盒子」，输入名称后按回车。第一个盒子默认透明，后续新建会沿用最近调整的外观、展开尺寸和图标大小。关闭启动面板后，DeskBox 留在屏幕顶部菜单栏，Dock 不显示图标。在全屏应用中请先切回普通桌面。
 4. 需要开机后自动恢复时，点击菜单栏的盒子图标，勾选 **登录时自动启动**。此项默认关闭，若显示「待允许」，点击进入系统设置完成授权。再次点击已勾选的选项即可关闭。
 
 ## 桌面操作
@@ -33,7 +33,11 @@ A native Mac desktop organizer for files and app shortcuts. Built with Swift and
 | 创建与改名 | 菜单栏或已有盒子右键 → 新建盒子。双击标题编辑，回车保存，Esc 取消。改名会同步修改对应文件夹名称。 |
 | 收起与展开 | 点击左上角 ⌃ 收成标题栏，点击 ⌄ 恢复原尺寸。收起期间不接收文件拖入。 |
 | 移动与调整尺寸 | 拖标题栏移动，拖边或角改变长宽。右上角「··· → 固定位置」锁住左上角，仍可从右边、下边和右下角调整尺寸。 |
+| 边缘对齐 | 拖动标题栏，靠近另一盒子的上下边或左右边时自动吸附，蓝线标出对齐的边。按住 Option 拖动可暂时关闭吸附。 |
+| 等距排列 | 让三个盒子位于同一行或列。移动中间或两端的盒子，接近等距时会自动吸附，两段红线标出相等的间距。 |
+| 图标大小 | 「··· → 图标大小」切换小、中、大（32、48、64 pt）。中档保持原尺寸，调整后网格自动重排。 |
 | 调整外观 | 「··· → 外观」选择液态玻璃、毛玻璃或透明。取消「标题居中」即可左对齐。每个盒子单独记忆设置。 |
+| 玻璃透明度 | 从菜单栏「设置…」或「··· → 外观 → 液态玻璃设置…」拖动滑块，实时调整所有液态玻璃盒子，默认 65%。系统「降低透明度」优先。 |
 | 打开与排序 | 双击打开，右键在 Finder 中显示。拖动图标按插入线重新排序，内容超出时纵向滚动。 |
 | 找回盒子 | 菜单栏 → 找回盒子，刷新内容并尽量错开重叠的未固定盒子。再次打开应用也能看到启动面板。 |
 | 取回文件 | 「··· → 在 Finder 中打开文件夹」，将文件移到需要的位置。移除盒子后，Finder 也会显示保留的目录。 |
@@ -46,6 +50,10 @@ A native Mac desktop organizer for files and app shortcuts. Built with Swift and
 - DeskBox 使用本地目录事件监听变化，无需账户，不上传文件或收集使用数据。卸载前可先取消登录启动，再退出并移除应用。**请勿把收纳目录当作缓存清理。**
 
 ## 性能实测
+
+**0.7.0 后台复测**　与下表同一设备和负载，两种外观分别预热 5 秒、测量 30 秒。液态玻璃平均 CPU 0.0076%，平均内存 24.40 MiB。透明模式平均 CPU 0.0101%，平均内存 21.76 MiB。各 6 次采样均未出现所有盒子同时可见的情况。拖动中的资源用量未计入。签名应用 5 次隔离启动的中位数为 63.01 ms。
+
+### 0.6.0 基线
 
 在 Apple M5 Pro、48 GB、macOS 26.6 上，以独立 Release 测量版本载入 5 个 360 × 456 pt 盒子，每盒 20 个临时文件。屏幕为 1800 × 1169 pt，2 倍缩放，最高 120 Hz。每约 5 秒采一次进程物理内存，CPU 以单核满载为 100%。
 
@@ -74,7 +82,7 @@ open dist/DeskBox.app
 | --- | --- |
 | `swift test` | 运行核心布局、文件操作和配置测试。 |
 | `./scripts/test-volume.sh` | 在临时 128 MiB HFS+ 镜像上补测跨卷移动和空间不足，结束后自动卸载。 |
-| `swift run DeskBox --smoke-test` | 使用临时目录验证面板、拖放、外观、收起、固定位置和登录事件识别。不会更改系统登录项。 |
+| `swift run DeskBox --smoke-test` | 使用临时目录验证面板、拖放、外观、收起、固定、缩放光标、吸附参考线、玻璃滑块和登录事件识别。不会更改系统登录项。 |
 | `./scripts/dmg.sh` | 构建签名应用，生成 DMG 和 SHA-256 文件，挂载并自检。 |
 | `swift scripts/launch-time.swift` | 打包后测量 5 次隔离启动。 |
 | `./scripts/benchmark.sh glass` | 测量液态玻璃。可将参数换为 `blur` 或 `clear`。默认预热 60 秒，采样 300 秒。 |

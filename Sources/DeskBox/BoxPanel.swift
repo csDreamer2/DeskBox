@@ -41,6 +41,7 @@ final class BoxPanel: NSPanel {
             backing: .buffered, defer: false)
         isReleasedWhenClosed = false
         isFloatingPanel = false
+        acceptsMouseMovedEvents = true
         hidesOnDeactivate = false
         canHide = false
         becomesKeyOnlyIfNeeded = true
@@ -76,6 +77,8 @@ final class BoxView: NSView, NSTextFieldDelegate {
     private var transparent = false
     private var opaqueFallback = false
     private var drag: (edge: Edge?, point: CGPoint, frame: CGRect, screen: CGRect)?
+    private(set) var overlay: GuideOverlay?
+    private(set) var hoveredEdge: Edge?
     private var editing = false
     private var dropActive = false
     private let progress = NSTextField(labelWithString: "")
@@ -132,6 +135,14 @@ final class BoxView: NSView, NSTextFieldDelegate {
         for view in [title, collapse, more, grid.scroll, symbol, hint, progress, separator, dropBadge] {
             content.addSubview(view)
         }
+        // Cursor rects alone are only reliable in the key window. Desktop panels rarely become key.
+        addTrackingArea(
+            NSTrackingArea(
+                rect: .zero,
+                options: [
+                    .activeAlways, .inVisibleRect,
+                    .mouseMoved, .mouseEnteredAndExited,
+                ], owner: self, userInfo: nil))
         registerForDraggedTypes([.fileURL])
     }
 
@@ -140,7 +151,7 @@ final class BoxView: NSView, NSTextFieldDelegate {
     @objc private func toggleCollapse() { owner?.toggleCollapse() }
 
     func updateHeader() {
-        drag = nil
+        endDrag()
         let action = collapsed ? "展开盒子" : "收起盒子"
         collapse.image = NSImage(
             systemSymbolName: collapsed ? "chevron.down" : "chevron.up",
@@ -155,6 +166,10 @@ final class BoxView: NSView, NSTextFieldDelegate {
         window?.isMovable = !pinned
         window?.invalidateCursorRects(for: self)
         highlight(false)
+    }
+
+    func refreshGlass() {
+        (background as? GlassSurface)?.setTransparency(owner?.app.preferences.glassTransparency ?? 65)
     }
 
     func apply(
@@ -172,11 +187,8 @@ final class BoxView: NSView, NSTextFieldDelegate {
             }
             background = plain
         } else if style == .glass {
-            let glass = NSGlassEffectView()
-            glass.style = .regular
-            glass.cornerRadius = 20
-            glass.contentView = NSView(frame: bounds)
-            background = glass
+            background = GlassSurface(frame: bounds)
+            refreshGlass()
         } else {
             let blur = NSVisualEffectView()
             blur.blendingMode = .behindWindow
@@ -188,7 +200,7 @@ final class BoxView: NSView, NSTextFieldDelegate {
         background.autoresizingMask = [.width, .height]
         addSubview(background, positioned: .below, relativeTo: content)
         previous.removeFromSuperview()
-        let clear = style == .clear && !reduce
+        let clear = (style == .clear || style == .glass) && !reduce
         transparent = clear
         separator.isHidden = clear || collapsed
         grid.clear = clear
@@ -206,7 +218,8 @@ final class BoxView: NSView, NSTextFieldDelegate {
         progress.textColor = clear ? .white : .labelColor
         for view in [title, hint, collapse, more, symbol, progress] {
             view.wantsLayer = true
-            view.layer?.backgroundColor = clear ? NSColor.black.withAlphaComponent(0.38).cgColor : nil
+            view.layer?.backgroundColor =
+                clear ? NSColor.black.withAlphaComponent(style == .glass ? 0.21 : 0.38).cgColor : nil
             view.layer?.cornerRadius = view is NSButton ? 14 : 6
         }
         highlight(false)
@@ -276,7 +289,9 @@ final class BoxView: NSView, NSTextFieldDelegate {
 
     private func updateBorder() {
         let highContrast = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast
-        layer?.borderWidth = dropActive ? 2 : (highContrast ? 1.5 : (transparent ? 1.1 : 0.7))
+        layer?.borderWidth =
+            dropActive
+            ? 2 : (highContrast ? 1.5 : (background is GlassSurface ? 0 : (transparent ? 1.1 : 0.7)))
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let normal =
                 highContrast
@@ -321,6 +336,24 @@ final class BoxView: NSView, NSTextFieldDelegate {
         }
     }
 
+    private func trackEdge(_ edge: Edge?) {
+        if let edge {
+            edge.cursor.set()
+        } else if hoveredEdge != nil {
+            NSCursor.arrow.set()
+        }
+        hoveredEdge = edge
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        trackEdge(edge(at: convert(event.locationInWindow, from: nil)))
+    }
+
+    override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
+    override func mouseExited(with event: NSEvent) {
+        if drag == nil { trackEdge(nil) }
+    }
+
     override func resetCursorRects() {
         super.resetCursorRects()
         for edge in Edge.allCases where edge.enabled(whenPinned: pinned, collapsed: collapsed) {
@@ -339,6 +372,7 @@ final class BoxView: NSView, NSTextFieldDelegate {
             return
         }
         guard let owner, edge != nil || !pinned else { return }
+        trackEdge(edge)
         drag = (
             edge, NSEvent.mouseLocation, owner.expandedFrame,
             (window.screen ?? NSScreen.underPointer).visibleFrame
@@ -349,23 +383,46 @@ final class BoxView: NSView, NSTextFieldDelegate {
         guard let drag else { return }
         let point = NSEvent.mouseLocation
         let delta = CGPoint(x: point.x - drag.point.x, y: point.y - drag.point.y)
-        dragPanel(by: delta, within: NSScreen.underPointer.visibleFrame)
+        dragPanel(
+            by: delta, within: NSScreen.underPointer.visibleFrame,
+            snapping: !event.modifierFlags.contains(.option))
     }
 
-    func dragPanel(by delta: CGPoint, within screen: CGRect) {
+    func dragPanel(by delta: CGPoint, within screen: CGRect, snapping: Bool = true) {
         guard let drag, let window, let owner else { return }
-        let frame =
-            drag.edge?.resize(drag.frame, by: delta, within: drag.screen)
-            ?? Layout.fit(drag.frame.offsetBy(dx: delta.x, dy: delta.y), in: screen)
+        let frame: CGRect
+        if let edge = drag.edge {
+            frame = edge.resize(drag.frame, by: delta, within: drag.screen)
+            trackEdge(edge)
+        } else {
+            let raw = drag.frame.offsetBy(dx: delta.x, dy: delta.y)
+            let result = Snapping.move(
+                raw, collapsed: collapsed, in: screen, near: snapping ? owner.app.peers(of: owner) : [])
+            frame = result.frame
+            if result.guides.isEmpty {
+                if overlay?.isVisible == true { overlay?.orderOut(nil) }
+            } else {
+                if overlay == nil { overlay = GuideOverlay(screen: screen, level: window.level) }
+                overlay?.show(result.guides, screen: screen)
+            }
+        }
         if owner.expandedFrame != frame {
             owner.setExpandedFrame(frame, display: false)
             if drag.edge != nil { window.invalidateCursorRects(for: self) }
         }
     }
 
+    func endDrag() {
+        drag = nil
+        overlay?.close()
+        overlay = nil
+        trackEdge(nil)
+    }
+
     override func mouseUp(with event: NSEvent) {
         guard drag != nil else { return }
-        drag = nil
+        endDrag()
+        mouseMoved(with: event)
         window?.invalidateCursorRects(for: self)
         owner?.savePosition()
     }

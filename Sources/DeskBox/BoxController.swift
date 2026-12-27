@@ -32,6 +32,7 @@ final class BoxController: NSObject {
     }
 
     func close() {
+        view.endDrag()
         pending?.cancel()
         watcher?.cancel()
         window.orderOut(nil)
@@ -72,8 +73,9 @@ final class BoxController: NSObject {
 
     func savePosition() {
         guard let screen = window.screen else { return }
+        let resized = box.relativeFrame.size != expandedFrame.size
         box.record(frame: expandedFrame, in: screen.visibleFrame, display: screen.displayKey)
-        app.save()
+        if resized { app.remember(box) } else { app.save() }
     }
 
     func saveOrder() {
@@ -239,7 +241,18 @@ final class BoxController: NSObject {
             choice.target = self
             choice.state = box.style == material ? .on : .off
         }
+        styles.addItem(.separator())
+        styles.addItem(withTitle: "液态玻璃设置…", action: #selector(DeskBoxApp.showSettings), keyEquivalent: "")
+            .target = app
         menu.addItem(withTitle: "外观", action: nil, keyEquivalent: "").submenu = styles
+        let icons = NSMenu()
+        for size in IconSize.allCases {
+            let choice = icons.addItem(
+                withTitle: size.rawValue, action: #selector(changeIcons(_:)), keyEquivalent: "")
+            choice.target = self
+            choice.state = box.iconSize == size ? .on : .off
+        }
+        menu.addItem(withTitle: "图标大小", action: nil, keyEquivalent: "").submenu = icons
         menu.addItem(.separator())
         add("在 Finder 中打开文件夹", #selector(reveal), enabled: folder != nil)
         if folder == nil { add("重新连接", #selector(reconnect)) }
@@ -256,12 +269,19 @@ final class BoxController: NSObject {
             NSWorkspace.shared.activateFileViewerSelecting([url])
         }
     }
+    @objc private func changeIcons(_ sender: NSMenuItem) {
+        guard let size = IconSize(rawValue: sender.title) else { return }
+        box.iconSize = size
+        view.grid.refreshIcons()
+        app.remember(box)
+    }
+
     @objc func change(_ sender: NSMenuItem) {
         guard let material = Material(rawValue: sender.title) else { return }
         box.style = material
         view.apply(material)
         window.orderFrontRegardless()
-        app.save()
+        app.remember(box)
     }
     @objc private func removeBox() {
         let dialog = NSAlert()

@@ -14,7 +14,7 @@ private final class IconStore {
         cache.totalCostLimit = 5 * 1024 * 1024
     }
 
-    func icon(_ url: URL) -> NSImage {
+    func icon(_ url: URL, size: IconSize) -> NSImage {
         let info = try? url.resourceValues(forKeys: [
             .isRegularFileKey, .isAliasFileKey,
             .contentTypeKey, .customIconKey, .contentModificationDateKey, .fileIdentifierKey,
@@ -23,13 +23,14 @@ private final class IconStore {
         let standard =
             info?.isRegularFile == true && info?.isAliasFile == false && info?.customIcon == nil
             && type != nil && type?.isDynamic == false && type?.conforms(to: .executable) == false
-        let key: String
+        let sourceKey: String
         if standard, let type {
-            key = "type:" + type.identifier
+            sourceKey = "type:" + type.identifier
         } else {
             let timestamp = info?.contentModificationDate?.timeIntervalSinceReferenceDate ?? 0
-            key = "file:\(url.path):\(info?.fileIdentifier ?? 0):\(timestamp)"
+            sourceKey = "file:\(url.path):\(info?.fileIdentifier ?? 0):\(timestamp)"
         }
+        let key = size.rawValue + sourceKey
         if let cached = cache.object(forKey: key as NSString) { return cached }
         let image: NSImage
         if standard, let type {
@@ -37,16 +38,16 @@ private final class IconStore {
         } else {
             image = NSWorkspace.shared.icon(forFile: url.path)
         }
-        // Keep only the 2x representation needed for 48 pt tiles.
-        let tile = Self.thumbnail(image)
-        cache.setObject(tile, forKey: key as NSString, cost: 96 * 96 * 4)
+        let pixels = Int(size.points * 2)
+        let tile = Self.thumbnail(image, pixels: pixels)
+        cache.setObject(tile, forKey: key as NSString, cost: pixels * pixels * 4)
         return tile
     }
 
-    private static func thumbnail(_ image: NSImage) -> NSImage {
+    private static func thumbnail(_ image: NSImage, pixels: Int) -> NSImage {
         guard
             let rep = NSBitmapImageRep(
-                bitmapDataPlanes: nil, pixelsWide: 96, pixelsHigh: 96,
+                bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels,
                 bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                 colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0),
             let context = NSGraphicsContext(bitmapImageRep: rep)
@@ -54,9 +55,10 @@ private final class IconStore {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = context
         context.imageInterpolation = .high
-        image.draw(in: CGRect(x: 0, y: 0, width: 96, height: 96), from: .zero, operation: .copy, fraction: 1)
+        image.draw(
+            in: CGRect(x: 0, y: 0, width: pixels, height: pixels), from: .zero, operation: .copy, fraction: 1)
         NSGraphicsContext.restoreGraphicsState()
-        rep.size = NSSize(width: 48, height: 48)
+        rep.size = NSSize(width: pixels / 2, height: pixels / 2)
         let result = NSImage(size: rep.size)
         result.addRepresentation(rep)
         return result
@@ -80,7 +82,8 @@ private final class FileCell: NSCollectionViewItem {
 
     override func viewDidLayout() {
         super.viewDidLayout()
-        icon.frame = CGRect(x: (view.bounds.width - 48) / 2, y: 26, width: 48, height: 48)
+        let side = icon.image?.size.width ?? 48
+        icon.frame = CGRect(x: (view.bounds.width - side) / 2, y: 26, width: side, height: side)
         let width = min(caption.intrinsicContentSize.width + 6, view.bounds.width)
         caption.frame = CGRect(x: (view.bounds.width - width) / 2, y: 5, width: width, height: 17)
     }
@@ -91,6 +94,9 @@ private final class FileCell: NSCollectionViewItem {
         super.viewWillAppear()
         if let grid = (collectionView as? FileCollection)?.grid {
             clear = grid.clear
+            if let list = collectionView, let index = list.indexPath(for: self)?.item {
+                grid.refreshIcon(self, at: index)
+            }
             updateColors()
         }
     }
@@ -231,11 +237,28 @@ final class FileGrid: NSObject, NSCollectionViewDataSource, NSCollectionViewDele
         scroll.documentView = collection
     }
 
+    private var icons: IconSize { owner?.box.iconSize ?? .medium }
+
+    fileprivate func refreshIcon(_ cell: FileCell, at index: Int) {
+        guard urls.indices.contains(index), cell.icon.image?.size.width != icons.points else { return }
+        cell.icon.image = IconStore.shared.icon(urls[index], size: icons)
+        cell.view.needsLayout = true
+    }
+
+    func refreshIcons() {
+        updateWidth()
+        for case let cell as FileCell in collection.visibleItems() {
+            guard let index = collection.indexPath(for: cell)?.item else { continue }
+            refreshIcon(cell, at: index)
+        }
+        collection.collectionViewLayout?.invalidateLayout()
+    }
+
     func updateWidth() {
         let width = scroll.contentSize.width
         guard width > 24 else { return }
-        let n = CGFloat(Layout.columns(width: width))
-        let size = CGSize(width: floor((width - 24 - 8 * (n - 1)) / n), height: 80)
+        let n = CGFloat(Layout.columns(width: width, icons: icons))
+        let size = CGSize(width: floor((width - 24 - 8 * (n - 1)) / n), height: icons.rowHeight)
         if flow.itemSize != size {
             flow.itemSize = size
             flow.invalidateLayout()
@@ -268,7 +291,7 @@ final class FileGrid: NSObject, NSCollectionViewDataSource, NSCollectionViewDele
     {
         let cell = collectionView.makeItem(withIdentifier: id, for: indexPath) as! FileCell
         let url = urls[indexPath.item]
-        cell.icon.image = IconStore.shared.icon(url)
+        cell.icon.image = IconStore.shared.icon(url, size: icons)
         let name = FileManager.default.displayName(atPath: url.path)
         let isAlias = (try? url.resourceValues(forKeys: [.isAliasFileKey]))?.isAliasFile == true
         cell.caption.stringValue = isAlias && name.hasSuffix(" 替身") ? String(name.dropLast(3)) : name
