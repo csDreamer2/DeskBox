@@ -1,0 +1,55 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "DeskBox: Build",
+            "type": "process",
+            "command": "${workspaceFolder}/scripts/build.sh",
+            "group": { "kind": "build", "isDefault": true },
+            "problemMatcher": "$swiftc"
+        },
+        {
+            "label": "DeskBox: Test",
+            "type": "process",
+            "command": "swift",
+            "args": ["test"],
+            "group": { "kind": "test", "isDefault": true },
+            "problemMatcher": "$swiftc"
+        },
+        {
+            "label": "DeskBox: Test Cross-Volume",
+            "type": "process",
+            "command": "${workspaceFolder}/scripts/test-volume.sh",
+            "group": "test",
+            "problemMatcher": "$swiftc"
+        },
+        {
+            "label": "DeskBox: Benchmark",
+            "type": "process",
+            "command": "${workspaceFolder}/scripts/benchmark.sh",
+            "args": ["${input:material}"],
+            "problemMatcher": "$swiftc"
+        },
+        {
+            "label": "DeskBox: Package Release",
+            "type": "process",
+            "command": "${workspaceFolder}/scripts/package.sh",
+            "problemMatcher": "$swiftc"
+        },
+        {
+            "label": "DeskBox: Run",
+            "type": "process",
+            "command": "${workspaceFolder}/scripts/run.sh",
+            "problemMatcher": "$swiftc"
+        }
+    ],
+    "inputs": [
+        {
+            "id": "material",
+            "description": "选择测试材质（glass 液态玻璃、blur 毛玻璃、clear 透明）",
+            "type": "pickString",
+            "options": ["glass", "blur", "clear"],
+            "default": "glass"
+        }
+    ]
+}

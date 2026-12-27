@@ -1,0 +1,24 @@
+{
+    "configurations": [
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "name": "Debug DeskBox",
+            "target": "DeskBox",
+            "configuration": "debug",
+            "preLaunchTask": "swift: Build Debug DeskBox"
+        },
+        {
+            "type": "swift",
+            "request": "launch",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "name": "Release DeskBox",
+            "target": "DeskBox",
+            "configuration": "release",
+            "preLaunchTask": "swift: Build Release DeskBox"
+        }
+    ]
+}

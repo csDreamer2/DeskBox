@@ -1,0 +1,11 @@
+{
+    "swift.autoGenerateLaunchConfigurations": false,
+    "files.watcherExclude": {
+        "**/.build/**": true,
+        "**/dist/**": true
+    },
+    "search.exclude": {
+        "**/.build": true,
+        "**/dist": true
+    }
+}
