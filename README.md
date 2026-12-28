@@ -8,7 +8,7 @@ A native Mac desktop organizer for files and app shortcuts. Built with Swift and
 
 [下载安装包](https://github.com/csDreamer2/DeskBox/releases/latest) · [从源码构建](#从源码构建) · [性能实测](#性能实测) · [MIT](LICENSE)
 
-**macOS 26+ · Apple Silicon · 0.8.3**
+**macOS 26+ · Apple Silicon · 0.8.4**
 
 </div>
 
@@ -21,7 +21,7 @@ A native Mac desktop organizer for files and app shortcuts. Built with Swift and
 
 ## 安装与首次使用
 
-1. 从 [GitHub Releases](https://github.com/csDreamer2/DeskBox/releases) 下载 `DeskBox-0.8.3-arm64.dmg`。更新前请先从菜单栏退出旧版。
+1. 从 [GitHub Releases](https://github.com/csDreamer2/DeskBox/releases) 下载 `DeskBox-0.8.4-arm64.dmg`。更新前请先从菜单栏退出旧版。
 2. 双击镜像，把 **DeskBox** 拖到 **Applications（应用程序）**，推出镜像后从「应用程序」打开。应用采用本地临时签名，未做 Apple 公证。若系统阻止打开，可按下文从源码构建。
 3. 点击「新建盒子」，输入名称后按回车。第一个盒子默认透明，后续新建会沿用最近调整的外观、展开尺寸和图标大小。关闭启动面板后，DeskBox 留在屏幕顶部菜单栏，Dock 不显示图标。在全屏应用中请先切回普通桌面。
 4. 需要开机后自动恢复时，点击菜单栏的盒子图标，勾选 **登录时自动启动**。此项默认关闭，若显示「待允许」，点击进入系统设置完成授权。再次点击已勾选的选项即可关闭。
@@ -58,6 +58,8 @@ A native Mac desktop organizer for files and app shortcuts. Built with Swift and
 - DeskBox 使用本地目录事件监听变化，无需账户，不上传文件或收集使用数据。卸载前可先取消登录启动，再退出并移除应用。**请勿把收纳目录当作缓存清理。**
 
 ## 性能实测
+
+**0.8.4 桌面手势**　使用相同设备，5 个液态玻璃盒子共 100 个文件。预热 5 秒，采样 30 秒。DeskBox 进程平均 CPU 0.200%，平均内存 26.56 MiB，峰值 26.59 MiB。6 次采样时都未出现所有盒子同时可见的情况。该数据仅反映后台开销，未计入 WindowServer。
 
 **0.8.1 稳定桌面切换**　液态玻璃、透明度 100%、5 个盒子共 100 个文件。预热 5 秒，采样 30 秒，进程平均 CPU 0.170%，平均内存 26.58 MiB，峰值 26.66 MiB。6 次采样中有 2 次系统报告 5 个面板均可见。此项只测量 DeskBox 进程开销，无法据此判断切换动画的流畅度。
 
