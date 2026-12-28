@@ -32,9 +32,9 @@ extension Edge {
 }
 
 final class BoxPanel: NSPanel {
-    // Keep panels and guides on ordinary Spaces, but let Mission Control hide both.
+    // Show Desktop must leave the box at its exact screen position.
     static let desktopBehavior: NSWindow.CollectionBehavior = [
-        .canJoinAllSpaces, .transient, .ignoresCycle, .fullScreenNone,
+        .canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone,
     ]
 
     override var canBecomeKey: Bool { true }

@@ -16,7 +16,7 @@ final class GuideOverlay: NSPanel {
         hidesOnDeactivate = false
         animationBehavior = .none
         self.level = NSWindow.Level(rawValue: level.rawValue + 1)
-        collectionBehavior = BoxPanel.desktopBehavior
+        collectionBehavior = [.canJoinAllSpaces, .transient, .ignoresCycle, .fullScreenNone]
         contentView = canvas
     }
 

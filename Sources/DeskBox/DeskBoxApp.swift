@@ -7,7 +7,29 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
     private var launchPanel: LaunchPanel?
     private lazy var login = LoginItem(isolated: isolated)
     private var statusItem: NSStatusItem?
-    private(set) var boxes: [BoxController] = []
+    private lazy var overview = MissionControl { [weak self] visible in
+        self?.setOverviewVisible(visible)
+    }
+    private(set) var boxes: [BoxController] = [] {
+        didSet {
+            guard !smoke else { return }
+            if boxes.isEmpty {
+                overview.stop()
+            } else {
+                overview.start()
+                if overview.active { setOverviewVisible(true) }
+            }
+        }
+    }
+
+    private func setOverviewVisible(_ visible: Bool) {
+        for box in boxes {
+            if visible { box.view.endDrag() }
+            box.window.ignoresMouseEvents = visible || isolated
+            box.window.alphaValue = visible ? 0 : 1
+        }
+    }
+
     private(set) var preferences = Preferences()
     private var settings: SettingsPanel?
     private var createItem: NSMenuItem?
@@ -335,6 +357,7 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        overview.stop()
         newBoxKey.stop()
         settings?.saveIfNeeded()
         for controller in boxes { controller.close() }
@@ -523,8 +546,8 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
 
     private func verifyDesktopBehavior(_ panel: BoxPanel) throws {
         let behavior = panel.collectionBehavior
-        guard behavior.contains([.canJoinAllSpaces, .transient, .ignoresCycle, .fullScreenNone]),
-            behavior.isDisjoint(with: [.stationary, .managed, .moveToActiveSpace]),
+        guard behavior.contains([.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone]),
+            behavior.isDisjoint(with: [.transient, .managed, .moveToActiveSpace]),
             panel.level.rawValue == Int(CGWindowLevelForKey(.desktopIconWindow)) + 1
         else { throw BoxError("桌面盒子的调度中心行为或窗口层级异常") }
     }
@@ -573,7 +596,15 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
                     first.window.convertPoint(toScreen: list.convert(CGPoint(x: 50, y: 36), to: nil)))
             else { throw BoxError("切换外观改变了图标的层级、位置或可见性") }
         }
-        print("PASS: Mission Control exclusion and desktop level across all materials")
+        setOverviewVisible(true)
+        guard [first, second].allSatisfy({ $0.window.alphaValue == 0 && $0.window.ignoresMouseEvents })
+        else { throw BoxError("调度中心未隐藏盒子") }
+        setOverviewVisible(false)
+        guard first.window.alphaValue == 1, second.window.alphaValue == 1,
+            first.window.frame == initial, second.window.frame == other, list.visibleItems().first === cell,
+            !cell.view.isHiddenOrHasHiddenAncestor
+        else { throw BoxError("显示桌面后图标或位置异常") }
+        print("PASS: stationary Show Desktop panels, overview hide/restore and icon retention")
         #if DEBUG
             try checkCustomization(first, second)
         #endif

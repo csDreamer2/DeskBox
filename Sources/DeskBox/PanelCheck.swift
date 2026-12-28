@@ -189,8 +189,9 @@
                 guard first.window.frame == frame, view.overlay?.isVisible == true,
                     view.overlay?.ignoresMouseEvents == true
                 else { throw BoxError("实际拖动时提示线未显示") }
-                guard view.overlay?.collectionBehavior == first.window.collectionBehavior else {
-                    throw BoxError("参考线与盒子的调度中心行为不一致")
+                guard view.overlay?.collectionBehavior.contains([.canJoinAllSpaces, .transient]) == true
+                else {
+                    throw BoxError("参考线应随调度中心隐藏")
                 }
                 view.dragPanel(by: CGPoint(x: 4, y: 5), within: screen, snapping: false)
                 guard first.window.frame == frame.offsetBy(dx: 4, dy: 5), view.overlay?.isVisible == false
