@@ -1,6 +1,7 @@
 #if DEBUG
     import AppKit
     import DeskBoxCore
+    import ImageIO
 
     extension DeskBoxApp {
         func verifyDesktopBackdrop(_ controller: BoxController) async throws {
@@ -23,6 +24,15 @@
             else { throw BoxError("满透明度缺少稳定底层") }
             await backdrop.waitForPicture()
             let picture = layer.contents as AnyObject?
+            if let screen = window.screen, let url = NSWorkspace.shared.desktopImageURL(for: screen),
+                url.pathExtension.lowercased() == "heic", !WallpaperThumbnails.isPlaceholder(url),
+                let source = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(source) > 1
+            {
+                guard picture != nil, let index = backdrop.pictureIndex else {
+                    throw BoxError("动态 HEIC 没有稳定底图")
+                }
+                print("PASS: multi-frame HEIC installed frame \(index) of \(CGImageSourceGetCount(source))")
+            }
             let alpha = layer.backgroundColor?.alpha
             guard let alpha, picture == nil ? alpha < 1 : alpha == 1 else {
                 throw BoxError("壁纸不可用时未切回实时玻璃")
@@ -79,9 +89,10 @@
             }
             try replace(32)
             let changes = WallpaperUpdates(directory: store)
+            var current: URL? = photo
             let views = (0..<2).map { _ in
                 let view = DesktopBackdrop(
-                    frame: surface.bounds, updates: changes, desktopURL: { _ in photo })
+                    frame: surface.bounds, updates: changes, desktopURL: { _ in current })
                 view.wantsLayer = true
                 view.isHidden = true
                 surface.addSubview(view)
@@ -95,21 +106,37 @@
                 }
                 throw BoxError("壁纸变更未同步到两个盒子")
             }
-            if changes.previewing { changes.preview(false) }
             try await waitForWidth(32)
             try replace(42)
             try replace(56)
             try await waitForWidth(56)
+            current = nil
+            for view in views { view.refresh() }
+            try await Task.sleep(for: .milliseconds(100))
+            guard views.allSatisfy({ $0.pictureWidth == 56 && $0.layer?.contents != nil }) else {
+                throw BoxError("暂时缺失墙纸地址时清空了底图")
+            }
+            current = photo
+            for view in views { await view.waitForPicture() }
+            guard views.allSatisfy({ $0.pictureWidth == 56 }) else { throw BoxError("重试后丢失底图") }
             views[0].refresh()
-            changes.preview(true)
             try replace(64)
-            await Task.yield()
+            guard views.allSatisfy({ $0.pictureWidth == 56 && $0.layer?.backgroundColor?.alpha == 1 })
+            else { throw BoxError("新墙纸就绪前丢失旧底图") }
+            try await waitForWidth(64)
+            current = URL(fileURLWithPath: "/System/Library/CoreServices/DefaultDesktop.heic")
+            for view in views { view.refresh() }
+            for view in views { await view.waitForPicture() }
             guard
                 views.allSatisfy({ $0.layer?.contents == nil && ($0.layer?.backgroundColor?.alpha ?? 1) < 1 })
-            else { throw BoxError("预览墙纸时未清除旧图") }
-            changes.preview(false)
+            else { throw BoxError("占位墙纸保留了过期底图") }
+            current = photo
+            changes.scheduleChange(at: Date().addingTimeInterval(60))
+            changes.scheduleChange(at: Date().addingTimeInterval(0.1))
             try await waitForWidth(64)
-            print("PASS: new wallpaper, rapid same-path replacements, live preview and two shared backdrops")
+            print(
+                "PASS: shared timer, two backdrops, transient URL loss, replacements and placeholder fallback"
+            )
         }
 
         /// Isolated smoke panels ignore actual input. Send local events directly to their views.

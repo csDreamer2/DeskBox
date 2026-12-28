@@ -99,3 +99,63 @@ private func writeWallpaper(_ url: URL, width: Int, frames: Int = 1) throws {
     let cache = WallpaperThumbnails()
     #expect(await cache.load(url) == nil)
 }
+
+private func schedule(_ values: [String: Any], count: Int = 2) throws -> WallpaperSchedule? {
+    let data = try PropertyListSerialization.data(fromPropertyList: values, format: .binary, options: 0)
+    return WallpaperSchedule(data: data, count: count)
+}
+
+private func utcClock() -> Calendar {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+    return calendar
+}
+
+@Test func timedWallpaperChangesAtBoundariesAndWrapsToTomorrow() throws {
+    let timed = try #require(
+        try schedule([
+            "ti": [
+                ["t": 0.75, "i": 1], ["t": 0.25, "i": 0], ["t": 0.5, "i": 0],
+            ]
+        ]))
+    func at(_ hour: Int) -> Date { Date(timeIntervalSince1970: Double(hour * 3600)) }
+    for (hour, expected, change) in [(0, 1, 6), (6, 0, 18), (15, 0, 18), (18, 1, 30)] {
+        let frame = timed.select(at: at(hour), darkAppearance: true, calendar: utcClock())
+        #expect(frame.index == expected)
+        #expect(frame.next == at(change))
+    }
+}
+
+@Test func solarWallpaperUsesLocalTimeAndSkipsRepeatedFrames() throws {
+    let solar = try #require(
+        try schedule(
+            [
+                "si": [
+                    ["i": 1, "a": -25, "z": 70], ["i": 3, "a": 0, "z": 90],
+                    ["i": 4, "a": 25, "z": 110], ["i": 4, "a": 25, "z": 250],
+                    ["i": 6, "a": 0, "z": 270], ["i": 1, "a": -25, "z": 290],
+                ]
+            ], count: 8))
+    let noon = Date(timeIntervalSince1970: 43200)
+    let frame = solar.select(at: noon, darkAppearance: true, calendar: utcClock())
+    #expect(frame.index == 4)
+    #expect(try #require(frame.next) > noon)
+    let midnight = solar.select(
+        at: Date(timeIntervalSince1970: 0), darkAppearance: false, calendar: utcClock())
+    #expect(midnight.index == 1)
+    let next = try #require(frame.next)
+    #expect(solar.select(at: next, darkAppearance: false, calendar: utcClock()).index == 6)
+}
+
+@Test func appearanceWallpaperHasNoTimerAndRejectsInvalidIndices() throws {
+    for values: [String: Any] in [["l": 1, "d": 0], ["ap": ["l": 1, "d": 0]]] {
+        let pair = try #require(try schedule(values))
+        #expect(pair.select(at: Date(), darkAppearance: false).index == 1)
+        let dark = pair.select(at: Date(), darkAppearance: true)
+        #expect(dark.index == 0)
+        #expect(dark.next == nil)
+    }
+    let invalid = try schedule(["ti": [["t": 0.2, "i": 2], ["t": -0.1, "i": 0]]])
+    #expect(invalid == nil)
+    #expect(WallpaperSchedule(data: Data([1, 2, 3]), count: 2) == nil)
+}

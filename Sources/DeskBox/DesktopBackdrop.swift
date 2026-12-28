@@ -1,7 +1,7 @@
 import AppKit
 import DeskBoxCore
 
-/// Static wallpapers get a stable in-window underlay. When macOS cannot supply
+/// Static images and dynamic HEIC wallpapers get a stable in-window underlay. When macOS cannot supply
 /// the current image, keep the desktop visible through the native glass.
 final class DesktopBackdrop: NSView {
     private var spaceChange: Task<Void, Never>?
@@ -22,6 +22,7 @@ final class DesktopBackdrop: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     #if DEBUG
+        private(set) var pictureIndex: Int?
         var pictureWidth: Int? { image?.width }
 
         func waitForPicture() async {
@@ -67,6 +68,7 @@ final class DesktopBackdrop: NSView {
     @objc private func spaceChanged() {
         // Rapid swipes may briefly have no desktop URL. Leave the installed
         // image alone and check only the final Space, with no idle polling.
+        pending?.cancel()
         spaceChange?.cancel()
         spaceChange = Task { [weak self] in
             do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
@@ -74,25 +76,38 @@ final class DesktopBackdrop: NSView {
         }
     }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        if window != nil { refresh() }
+    }
+
     @objc func refresh() {
         pending?.cancel()
         pending = nil
-        guard !updates.previewing, let screen = window?.screen, let url = desktopURL(screen),
-            !WallpaperThumbnails.isPlaceholder(url)
-        else {
-            image = nil
-            updateLayer()
-            return
-        }
-
-        // Retain the current frame while decoding. A slower previous request
-        // cannot replace a newer wallpaper or a live preview.
+        guard let screen = window?.screen else { return }
+        let url = desktopURL(screen)
+        let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         let cache = updates.thumbnails
+        let hasPicture = image != nil
         pending = Task { [weak self] in
-            let thumbnail = await cache.load(url)
-            guard !Task.isCancelled, let self else { return }
+            var frame: WallpaperThumbnails.Frame?
+            if let url { frame = await cache.frame(url, darkAppearance: dark) }
+            // The desktop service can briefly return nil or its factory image
+            // during a swipe. Only discard the last good frame after a retry.
+            if frame == nil && hasPicture {
+                do { try await Task.sleep(for: .milliseconds(650)) } catch { return }
+                guard let screen = self?.window?.screen else { return }
+                if let retry = self?.desktopURL(screen) {
+                    frame = await cache.frame(retry, darkAppearance: dark)
+                }
+            }
+            guard !Task.isCancelled, let self, self.window?.screen != nil else { return }
             self.pending = nil
-            self.image = thumbnail
+            self.image = frame?.image
+            #if DEBUG
+                self.pictureIndex = frame?.index
+            #endif
+            self.updates.scheduleChange(at: frame?.nextChange)
             self.updateLayer()
         }
         updateLayer()
