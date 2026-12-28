@@ -1,17 +1,29 @@
 import AppKit
 import DeskBoxCore
-import ImageIO
 
-/// Give the glass its own opaque input before WindowServer starts a Spaces
-/// transition. A did-change notification alone arrives too late for the first frame.
+/// Static wallpapers get a stable in-window underlay. When macOS cannot supply
+/// the current image, keep the desktop visible through the native glass.
 final class DesktopBackdrop: NSView {
     private var spaceChange: Task<Void, Never>?
-    private var source: URL?
     private var image: CGImage?
     private var pending: Task<Void, Never>?
-    private static let thumbnails = WallpaperThumbnails()
+    private let updates: WallpaperUpdates
+    private let desktopURL: (NSScreen) -> URL?
+
+    init(
+        frame: CGRect, updates: WallpaperUpdates = .shared,
+        desktopURL: @escaping (NSScreen) -> URL? = { NSWorkspace.shared.desktopImageURL(for: $0) }
+    ) {
+        self.updates = updates
+        self.desktopURL = desktopURL
+        super.init(frame: frame)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
 
     #if DEBUG
+        var pictureWidth: Int? { image?.width }
+
         func waitForPicture() async {
             await spaceChange?.value
             await pending?.value
@@ -24,6 +36,7 @@ final class DesktopBackdrop: NSView {
     override func viewWillMove(toWindow newWindow: NSWindow?) {
         super.viewWillMove(toWindow: newWindow)
         if let window {
+            updates.remove(self)
             NotificationCenter.default.removeObserver(self, name: nil, object: window)
             NSWorkspace.shared.notificationCenter.removeObserver(self)
         }
@@ -31,7 +44,6 @@ final class DesktopBackdrop: NSView {
         pending = nil
         spaceChange?.cancel()
         spaceChange = nil
-        source = nil
         image = nil
     }
 
@@ -48,15 +60,8 @@ final class DesktopBackdrop: NSView {
         for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.didWakeNotification] {
             workspace.addObserver(self, selector: #selector(spaceChanged), name: name, object: nil)
         }
-        workspace.addObserver(
-            self, selector: #selector(appChanged(_:)), name: NSWorkspace.didDeactivateApplicationNotification,
-            object: nil)
+        updates.add(self)
         refresh()
-    }
-
-    @objc private func appChanged(_ notification: Notification) {
-        let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-        if app?.bundleIdentifier == "com.apple.systempreferences" { refresh() }
     }
 
     @objc private func spaceChanged() {
@@ -69,27 +74,26 @@ final class DesktopBackdrop: NSView {
         }
     }
 
-    @objc private func refresh() {
-        guard let screen = window?.screen else { return }
-        let url = NSWorkspace.shared.desktopImageURL(for: screen)
-        // Keep the current layer intact while the new Space settles.
-        if url == source && (image != nil || pending != nil) {
+    @objc func refresh() {
+        pending?.cancel()
+        pending = nil
+        guard !updates.previewing, let screen = window?.screen, let url = desktopURL(screen),
+            !WallpaperThumbnails.isPlaceholder(url)
+        else {
+            image = nil
             updateLayer()
             return
         }
-        pending?.cancel()
-        pending = nil
-        source = url
-        if let url, url.isFileURL {
-            pending = Task { [weak self] in
-                let thumbnail = await Self.thumbnails.load(url)
-                guard !Task.isCancelled, let self, self.source == url else { return }
-                self.pending = nil
-                self.image = thumbnail
-                self.updateLayer()
-            }
-        } else {
-            image = nil
+
+        // Retain the current frame while decoding. A slower previous request
+        // cannot replace a newer wallpaper or a live preview.
+        let cache = updates.thumbnails
+        pending = Task { [weak self] in
+            let thumbnail = await cache.load(url)
+            guard !Task.isCancelled, let self else { return }
+            self.pending = nil
+            self.image = thumbnail
+            self.updateLayer()
         }
         updateLayer()
     }
@@ -101,44 +105,14 @@ final class DesktopBackdrop: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        // A neutral opaque undercoat also covers unavailable and transparent images.
-        layer.backgroundColor = NSColor(white: 0.56, alpha: 1).cgColor
+        // Give live glass a light translucent base instead of an opaque stale picture.
+        layer.backgroundColor = NSColor(white: 0.56, alpha: image == nil ? 0.12 : 1).cgColor
         layer.contents = image
+        if image == nil { layer.contentsRect = CGRect(x: 0, y: 0, width: 1, height: 1) }
         if let image, let window, let screen = window.screen {
             let rect = window.convertToScreen(convert(bounds, to: nil))
             layer.contentsRect = Layout.wallpaperCrop(
                 panel: rect, screen: screen.frame, image: CGSize(width: image.width, height: image.height))
         }
-    }
-}
-
-/// Decode once for all panels using this picture. Never capture the display or
-/// keep full-resolution bitmaps. A small, purgeable cache covers repeated swipes.
-private actor WallpaperThumbnails {
-    private let cache = NSCache<NSURL, CGImage>()
-    init() { cache.countLimit = 3 }
-
-    func load(_ url: URL) -> CGImage? {
-        if let cached = cache.object(forKey: url as NSURL) { return cached }
-        guard !Task.isCancelled, url.isFileURL,
-            let info = try? url.resolvingSymlinksInPath().resourceValues(forKeys: [
-                .isRegularFileKey, .volumeIsLocalKey, .isUbiquitousItemKey,
-            ]),
-            info.isRegularFile == true, info.volumeIsLocal == true, info.isUbiquitousItem != true,
-            let source = CGImageSourceCreateWithURL(
-                url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary)
-        else { return nil }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: 512,
-        ]
-        guard
-            let image = CGImageSourceCreateThumbnailAtIndex(
-                source, CGImageSourceGetPrimaryImageIndex(source), options as CFDictionary)
-        else { return nil }
-        cache.setObject(image, forKey: url as NSURL)
-        return image
     }
 }

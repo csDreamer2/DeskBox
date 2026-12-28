@@ -19,21 +19,25 @@
             guard let surface = view.subviews.first as? GlassSurface,
                 let backdrop = surface.desktop, let layer = backdrop.layer,
                 surface.subviews.first === backdrop, surface.subviews.last === surface.glass,
-                surface.shade.layer?.backgroundColor?.alpha == 0, layer.backgroundColor?.alpha == 1
+                surface.shade.layer?.backgroundColor?.alpha == 0
             else { throw BoxError("满透明度缺少稳定底层") }
             await backdrop.waitForPicture()
             let picture = layer.contents as AnyObject?
+            let alpha = layer.backgroundColor?.alpha
+            guard let alpha, picture == nil ? alpha < 1 : alpha == 1 else {
+                throw BoxError("壁纸不可用时未切回实时玻璃")
+            }
             let crop = layer.contentsRect
             for _ in 0..<5 {
                 NSWorkspace.shared.notificationCenter.post(
                     name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
-                guard layer.contents as AnyObject? === picture, layer.backgroundColor?.alpha == 1,
+                guard layer.contents as AnyObject? === picture, layer.backgroundColor?.alpha == alpha,
                     layer.contentsRect == crop, surface.glass.contentView === view.content,
                     view.grid.urls.count == 100, !view.grid.scroll.isHidden
                 else { throw BoxError("切换空间时丢失玻璃背景或前景") }
             }
             await backdrop.waitForPicture()
-            guard layer.contents as AnyObject? === picture, layer.backgroundColor?.alpha == 1 else {
+            guard layer.contents as AnyObject? === picture, layer.backgroundColor?.alpha == alpha else {
                 throw BoxError("桌面切换完成后背景不稳定")
             }
             if picture != nil {
@@ -49,8 +53,63 @@
                 }
                 print("PASS: desktop image retained during Space notifications and aligned after moving")
             } else {
-                print("PASS: neutral undercoat retained for unavailable wallpaper")
+                print("PASS: live glass retained across Space notifications without a static wallpaper")
             }
+            try await verifyWallpaperChange(in: surface)
+        }
+
+        /// Simulate WallpaperAgent replacing its store index. Never change the user's wallpaper.
+        private func verifyWallpaperChange(in surface: GlassSurface) async throws {
+            let dir = URL.temporaryDirectory.appending(path: UUID().uuidString, directoryHint: .isDirectory)
+            let store = dir.appending(path: "Store")
+            try FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let photo = dir.appending(path: "Test.png")
+            func replace(_ width: Int) throws {
+                guard
+                    let bitmap = NSBitmapImageRep(
+                        bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: 12,
+                        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                        colorSpaceName: .deviceRGB,
+                        bytesPerRow: 0, bitsPerPixel: 0),
+                    let data = bitmap.representation(using: .png, properties: [:])
+                else { throw BoxError("测试壁纸生成失败") }
+                try data.write(to: photo, options: .atomic)
+                try Data([UInt8(width)]).write(to: store.appending(path: "Index.plist"), options: .atomic)
+            }
+            try replace(32)
+            let changes = WallpaperUpdates(directory: store)
+            let views = (0..<2).map { _ in
+                let view = DesktopBackdrop(
+                    frame: surface.bounds, updates: changes, desktopURL: { _ in photo })
+                view.wantsLayer = true
+                view.isHidden = true
+                surface.addSubview(view)
+                return view
+            }
+            defer { views.forEach { $0.removeFromSuperview() } }
+            func waitForWidth(_ width: Int) async throws {
+                for _ in 0..<80 {
+                    if views.allSatisfy({ $0.pictureWidth == width }) { return }
+                    try await Task.sleep(for: .milliseconds(25))
+                }
+                throw BoxError("壁纸变更未同步到两个盒子")
+            }
+            if changes.previewing { changes.preview(false) }
+            try await waitForWidth(32)
+            try replace(42)
+            try replace(56)
+            try await waitForWidth(56)
+            views[0].refresh()
+            changes.preview(true)
+            try replace(64)
+            await Task.yield()
+            guard
+                views.allSatisfy({ $0.layer?.contents == nil && ($0.layer?.backgroundColor?.alpha ?? 1) < 1 })
+            else { throw BoxError("预览墙纸时未清除旧图") }
+            changes.preview(false)
+            try await waitForWidth(64)
+            print("PASS: new wallpaper, rapid same-path replacements, live preview and two shared backdrops")
         }
 
         /// Isolated smoke panels ignore actual input. Send local events directly to their views.

@@ -59,7 +59,7 @@ final class SettingsPanel: NSPanel {
         stabilize.target = self
         stabilize.action = #selector(stabilityChanged)
         stabilize.state = app.preferences.stabilizesGlass ? .on : .off
-        let detail = NSTextField(labelWithString: "用壁纸缩略图减少闪黑。动态壁纸可能有色差。")
+        let detail = NSTextField(labelWithString: "静态壁纸使用缩略图，动态壁纸优先实时透视。")
         detail.frame = CGRect(x: 24, y: 159, width: 312, height: 20)
         detail.font = .systemFont(ofSize: 12)
         detail.textColor = .secondaryLabelColor

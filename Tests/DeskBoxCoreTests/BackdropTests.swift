@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ImageIO
 import Testing
 
 @testable import DeskBoxCore
@@ -39,4 +40,62 @@ import Testing
     settings.stableGlass = false
     let restored = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(settings))
     #expect(!restored.stabilizesGlass && restored.glassTransparency == 100)
+}
+
+private func writeWallpaper(_ url: URL, width: Int, frames: Int = 1) throws {
+    let context = try #require(
+        CGContext(
+            data: nil, width: width, height: 16, bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    let data = NSMutableData()
+    let type = frames > 1 ? "com.compuserve.gif" : "public.png"
+    let output = try #require(CGImageDestinationCreateWithData(data, type as CFString, frames, nil))
+    for i in 0..<frames {
+        context.setFillColor(red: CGFloat(i), green: 0.4, blue: 1, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: 16))
+        CGImageDestinationAddImage(output, try #require(context.makeImage()), nil)
+    }
+    try #require(CGImageDestinationFinalize(output))
+    try (data as Data).write(to: url, options: .atomic)
+}
+
+@Test func factoryWallpaperIsNotAnAerialSnapshot() async {
+    let cache = WallpaperThumbnails()
+    for path in [
+        "/System/Library/CoreServices/DefaultDesktop.heic",
+        "/System/Library/Wallpapers/.default/DefaultAerial.heic",
+        "/System/Library/Wallpapers/.default/DefaultAerial.jpg",
+    ] {
+        let url = URL(fileURLWithPath: path)
+        #expect(WallpaperThumbnails.isPlaceholder(url))
+        #expect(await cache.load(url) == nil)
+    }
+}
+
+@Test func wallpaperCacheTracksAtomicReplacementAndDeletion() async throws {
+    let url = URL.temporaryDirectory.appending(path: UUID().uuidString + ".png")
+    defer { try? FileManager.default.removeItem(at: url) }
+    try writeWallpaper(url, width: 1024)
+    let cache = WallpaperThumbnails()
+    let first = try #require(await cache.load(url))
+    #expect(first.width == 512)
+    let reused = await cache.load(url)
+    #expect(first === reused)
+    let timestamp = try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+    try writeWallpaper(url, width: 42)
+    try FileManager.default.setAttributes(
+        [.modificationDate: try #require(timestamp)], ofItemAtPath: url.path)
+    let replaced = try #require(await cache.load(url))
+    #expect(replaced.width == 42)
+    try FileManager.default.removeItem(at: url)
+    #expect(await cache.load(url) == nil)
+}
+
+@Test func animatedWallpaperUsesLiveGlass() async throws {
+    let url = URL.temporaryDirectory.appending(path: UUID().uuidString + ".gif")
+    defer { try? FileManager.default.removeItem(at: url) }
+    try writeWallpaper(url, width: 32, frames: 2)
+    let cache = WallpaperThumbnails()
+    #expect(await cache.load(url) == nil)
 }
