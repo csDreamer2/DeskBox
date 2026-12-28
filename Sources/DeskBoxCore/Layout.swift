@@ -35,6 +35,8 @@ public struct CreateShortcut: Codable, Equatable, Sendable {
 
 public struct Preferences: Codable, Sendable {
     public var createShortcut: CreateShortcut?
+    public var stableGlass: Bool?
+    public var stabilizesGlass: Bool { stableGlass ?? true }
     public var glassTransparency = 100
     public var size = CGSize(width: 360, height: 240)
     public var style = Material.clear
@@ -101,6 +103,19 @@ public enum Edge: CaseIterable, Sendable {
 }
 
 public enum Layout {
+    /// Normalized bottom-left coordinates, matching an unflipped AppKit layer.
+    public static func wallpaperCrop(panel: CGRect, screen: CGRect, image: CGSize) -> CGRect {
+        let unit = CGRect(x: 0, y: 0, width: 1, height: 1)
+        guard image.width > 0, image.height > 0, screen.width > 0, screen.height > 0 else { return unit }
+        let scale = max(screen.width / image.width, screen.height / image.height)
+        let w = image.width * scale
+        let h = image.height * scale
+        return CGRect(
+            x: 0.5 + (panel.minX - screen.midX) / w,
+            y: 0.5 + (panel.minY - screen.midY) / h,
+            width: panel.width / w, height: panel.height / h)
+    }
+
     public static func fit(_ frame: CGRect, in screen: CGRect) -> CGRect {
         let w = min(screen.width, max(160, frame.width))
         let h = min(screen.height, max(120, frame.height))

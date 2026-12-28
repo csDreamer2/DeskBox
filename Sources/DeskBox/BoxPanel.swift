@@ -169,8 +169,10 @@ final class BoxView: NSView, NSTextFieldDelegate {
     }
 
     func refreshGlass() {
-        (background as? GlassSurface)?.setTransparency(
-            owner?.app.preferences.glassTransparency ?? Preferences().glassTransparency)
+        guard let surface = background as? GlassSurface else { return }
+        let preferences = owner?.app.preferences ?? Preferences()
+        surface.stabilizeDesktop(preferences.stabilizesGlass)
+        surface.setTransparency(preferences.glassTransparency)
     }
 
     func apply(

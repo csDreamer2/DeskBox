@@ -3,6 +3,56 @@
     import DeskBoxCore
 
     extension DeskBoxApp {
+        func verifyDesktopBackdrop(_ controller: BoxController) async throws {
+            guard isolated, !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency else { return }
+            let view = controller.view
+            let window = controller.window
+            let original = window.frame
+            let style = controller.box.style
+            view.apply(.glass)
+            defer {
+                window.setFrame(original, display: true)
+                view.apply(style)
+            }
+            view.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            guard let surface = view.subviews.first as? GlassSurface,
+                let backdrop = surface.desktop, let layer = backdrop.layer,
+                surface.subviews.first === backdrop, surface.subviews.last === surface.glass,
+                surface.shade.layer?.backgroundColor?.alpha == 0, layer.backgroundColor?.alpha == 1
+            else { throw BoxError("满透明度缺少稳定底层") }
+            await backdrop.waitForPicture()
+            let picture = layer.contents as AnyObject?
+            let crop = layer.contentsRect
+            for _ in 0..<5 {
+                NSWorkspace.shared.notificationCenter.post(
+                    name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+                guard layer.contents as AnyObject? === picture, layer.backgroundColor?.alpha == 1,
+                    layer.contentsRect == crop, surface.glass.contentView === view.content,
+                    view.grid.urls.count == 100, !view.grid.scroll.isHidden
+                else { throw BoxError("切换空间时丢失玻璃背景或前景") }
+            }
+            await backdrop.waitForPicture()
+            guard layer.contents as AnyObject? === picture, layer.backgroundColor?.alpha == 1 else {
+                throw BoxError("桌面切换完成后背景不稳定")
+            }
+            if picture != nil {
+                window.setFrame(original.offsetBy(dx: 10, dy: 0), display: true)
+                guard layer.contentsRect.minX > crop.minX, layer.contentsRect.width == crop.width else {
+                    throw BoxError("移动时壁纸定位异常")
+                }
+                var smaller = window.frame
+                smaller.size.width -= 16
+                window.setFrame(smaller, display: true)
+                guard layer.contentsRect.width < crop.width, layer.contentsRect.height == crop.height else {
+                    throw BoxError("缩放后壁纸定位异常")
+                }
+                print("PASS: desktop image retained during Space notifications and aligned after moving")
+            } else {
+                print("PASS: neutral undercoat retained for unavailable wallpaper")
+            }
+        }
+
         /// Isolated smoke panels ignore actual input. Send local events directly to their views.
         func checkCustomization(_ first: BoxController, _ second: BoxController) throws {
             guard isolated, let screen = first.window.screen?.visibleFrame else { throw BoxError("缺少测试屏幕") }
@@ -82,10 +132,19 @@
                     guard let surface = view.subviews.first as? GlassSurface,
                         surface.glass.contentView === view.content, surface.glass.style == .regular,
                         view.content.bounds.size == view.bounds.size,
-                        let alpha = surface.layer?.backgroundColor?.alpha,
+                        let alpha = surface.shade.layer?.backgroundColor?.alpha,
                         abs(alpha - strength * strength) < 0.01
                     else { throw BoxError("玻璃背景未实时变化") }
                 }
+            }
+            if let surface = view.subviews.first as? GlassSurface {
+                settings.stabilize.performClick(nil)
+                guard surface.desktop == nil, try !storage.loadLayout().preferences.stabilizesGlass
+                else { throw BoxError("无法恢复实时玻璃") }
+                settings.stabilize.performClick(nil)
+                guard surface.desktop != nil, try storage.loadLayout().preferences.stabilizesGlass,
+                    surface.glass.contentView === view.content, preferences.glassTransparency == 42
+                else { throw BoxError("恢复稳定模式时丢失前景或透明度") }
             }
             settings.close()
             guard try storage.loadLayout().preferences.glassTransparency == 42 else {

@@ -179,8 +179,18 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
         settings?.present()
     }
 
+    func setStableGlass(_ enabled: Bool) {
+        preferences.stableGlass = enabled
+        refreshGlassPanels()
+        save()
+    }
+
     func setGlassTransparency(_ value: Int) {
         preferences.glassTransparency = min(100, max(0, value))
+        refreshGlassPanels()
+    }
+
+    private func refreshGlassPanels() {
         for controller in boxes where controller.box.style == .glass {
             controller.view.refreshGlass()
         }
@@ -416,6 +426,9 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
                     try? await Task.sleep(for: .milliseconds(100))
                 }
                 do {
+                    #if DEBUG
+                        try await self.verifyDesktopBackdrop(restored)
+                    #endif
                     try self.verifyGrid(restored)
                     try self.verifyHeader(restored)
                     #if DEBUG
