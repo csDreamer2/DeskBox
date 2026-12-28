@@ -3,7 +3,9 @@ import CoreGraphics
 public struct Guide: Equatable, Sendable {
     public let start: CGPoint
     public let end: CGPoint
-    public let isGap: Bool
+    public enum Kind: Sendable { case edge, gap, dimension }
+    public let kind: Kind
+    public var isGap: Bool { kind == .gap }
 }
 
 public struct SnapResult: Sendable {
@@ -48,7 +50,7 @@ public enum Snapping {
                         guard offset == delta else { continue }
                         let from = min(cross.low(other), cross.low(moving))
                         let to = max(cross.high(other), cross.high(moving))
-                        lines.append(Guide(start: point(edge, from), end: point(edge, to), isGap: false))
+                        lines.append(Guide(start: point(edge, from), end: point(edge, to), kind: .edge))
                     }
                 }
             }
@@ -86,13 +88,70 @@ public enum Snapping {
                         lines.append(
                             Guide(
                                 start: point(high(group[i]), mid),
-                                end: point(low(group[i + 1]), mid), isGap: true))
+                                end: point(low(group[i + 1]), mid), kind: .gap))
                     }
                     if distance == 0 { return (offset, lines) }
                 }
             }
             return (offset, lines)
         }
+    }
+
+    /// Match only the dimensions controlled by the dragged edge. Reuse Edge.resize
+    /// for the final correction so the fixed edge, minimum and screen limits agree.
+    public static func resize(
+        _ original: CGRect, edge: Edge, by delta: CGPoint,
+        in screen: CGRect, near frames: [CGRect]
+    ) -> SnapResult {
+        let raw = edge.resize(original, by: delta, within: screen)
+        let left = [.left, .topLeft, .bottomLeft].contains(edge)
+        let bottom = [.bottom, .bottomLeft, .bottomRight].contains(edge)
+        let horizontal = edge != .top && edge != .bottom
+        let vertical = edge != .left && edge != .right
+        var widthPeer: CGRect?
+        var heightPeer: CGRect?
+        var bestWidth = (tolerance, CGFloat.infinity)
+        var bestHeight = bestWidth
+        for peer in frames where screen.intersects(peer) {
+            let dx = max(0, peer.minX - raw.maxX, raw.minX - peer.maxX)
+            let dy = max(0, peer.minY - raw.maxY, raw.minY - peer.maxY)
+            let distance = hypot(dx, dy)
+            guard distance <= 320 else { continue }
+            let dw = peer.width - raw.width
+            let dh = peer.height - raw.height
+            if horizontal, (abs(dw), distance) < bestWidth,
+                edge.resize(raw, by: CGPoint(x: left ? -dw : dw, y: 0), within: screen).width == peer.width
+            {
+                widthPeer = peer
+                bestWidth = (abs(dw), distance)
+            }
+            if vertical, (abs(dh), distance) < bestHeight,
+                edge.resize(raw, by: CGPoint(x: 0, y: bottom ? -dh : dh), within: screen).height
+                    == peer.height
+            {
+                heightPeer = peer
+                bestHeight = (abs(dh), distance)
+            }
+        }
+        let dw = (widthPeer?.width ?? raw.width) - raw.width
+        let dh = (heightPeer?.height ?? raw.height) - raw.height
+        let frame = edge.resize(raw, by: CGPoint(x: left ? -dw : dw, y: bottom ? -dh : dh), within: screen)
+        var guides = [Guide]()
+        if let widthPeer {
+            for r in [frame, widthPeer] {
+                let y = r.minY + 10
+                guides.append(
+                    Guide(start: CGPoint(x: r.minX, y: y), end: CGPoint(x: r.maxX, y: y), kind: .dimension))
+            }
+        }
+        if let heightPeer {
+            for r in [frame, heightPeer] {
+                let x = r.maxX - 10
+                guides.append(
+                    Guide(start: CGPoint(x: x, y: r.minY), end: CGPoint(x: x, y: r.maxY), kind: .dimension))
+            }
+        }
+        return SnapResult(frame: frame, guides: guides)
     }
 
     public static func move(_ expanded: CGRect, collapsed: Bool, in screen: CGRect, near frames: [CGRect])

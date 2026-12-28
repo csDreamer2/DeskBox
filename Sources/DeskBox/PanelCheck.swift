@@ -43,6 +43,33 @@
             }
 
             let settings = SettingsPanel(app: self)
+            func key(_ flags: NSEvent.ModifierFlags, code: UInt16 = 45) throws -> NSEvent {
+                let text = code == 53 ? "\u{1B}" : "n"
+                guard
+                    let event = NSEvent.keyEvent(
+                        with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0,
+                        windowNumber: settings.windowNumber, context: nil, characters: text,
+                        charactersIgnoringModifiers: text, isARepeat: false, keyCode: code)
+                else { throw BoxError("键盘事件创建失败") }
+                return event
+            }
+            settings.recordButton.performClick(nil)
+            settings.sendEvent(try key(.command))
+            guard preferences.createShortcut == nil, settings.recording else { throw BoxError("⌘N 未保留") }
+            guard try settings.performKeyEquivalent(with: key([.control, .option])),
+                !settings.recording, preferences.createShortcut?.display == "⌃⌥N",
+                try storage.loadLayout().preferences.createShortcut == preferences.createShortcut
+            else { throw BoxError("快捷键未保存") }
+            settings.recordButton.performClick(nil)
+            settings.sendEvent(try key([], code: 53))
+            guard !settings.recording, preferences.createShortcut?.display == "⌃⌥N" else {
+                throw BoxError("取消录制失败")
+            }
+            settings.clearButton.performClick(nil)
+            guard try storage.loadLayout().preferences.createShortcut == nil else {
+                throw BoxError("清除快捷键失败")
+            }
+            print("PASS: shortcut recording, Finder reservation, persistence, cancel and clear")
             for value in [0, 100, 42] {
                 settings.slider.integerValue = value
                 settings.slider.sendAction(settings.slider.action, to: settings.slider.target)
@@ -51,10 +78,12 @@
                     view.grid.urls.count == 1, !view.grid.scroll.isHidden
                 else { throw BoxError("透明度干扰前景") }
                 if !NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency {
-                    guard let glass = view.subviews.first?.subviews.first as? NSGlassEffectView,
-                        let finish = glass.contentView, finish.bounds.size == view.bounds.size,
-                        let alpha = finish.layer?.backgroundColor?.alpha,
-                        abs(alpha - (1 - CGFloat(value) / 100)) < 0.01
+                    let strength = 1 - CGFloat(value) / 100
+                    guard let surface = view.subviews.first as? GlassSurface,
+                        surface.glass.contentView === view.content, surface.glass.style == .regular,
+                        view.content.bounds.size == view.bounds.size,
+                        let alpha = surface.layer?.backgroundColor?.alpha,
+                        abs(alpha - strength * strength) < 0.01
                     else { throw BoxError("玻璃背景未实时变化") }
                 }
             }
@@ -106,6 +135,18 @@
                 else { throw BoxError("未能临时关闭吸附") }
                 view.mouseUp(with: try event(CGPoint(x: 70, y: frame.height - 20), .leftMouseUp))
                 guard view.overlay == nil else { throw BoxError("提示窗未释放") }
+                first.setExpandedFrame(frame)
+                let corner = CGPoint(x: frame.width - 4, y: 4)
+                view.mouseDown(with: try event(corner, .leftMouseDown))
+                view.dragPanel(by: CGPoint(x: 4, y: -5), within: screen)
+                guard first.window.frame == frame, view.overlay?.isVisible == true
+                else { throw BoxError("未吸附相同尺寸") }
+                view.dragPanel(by: CGPoint(x: 4, y: -5), within: screen, snapping: false)
+                guard first.window.frame.size == CGSize(width: 216, height: 170),
+                    view.overlay?.isVisible == false
+                else { throw BoxError("未能临时关闭尺寸吸附") }
+                view.mouseUp(with: try event(corner, .leftMouseUp))
+                guard view.overlay == nil else { throw BoxError("尺寸提示窗未释放") }
             }
             print("PASS: inactive cursor tracking, glass slider, icon sizes, template and snap overlay")
         }

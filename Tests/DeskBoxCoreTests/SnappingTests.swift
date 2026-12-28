@@ -134,3 +134,58 @@ func equalGapsAtEitherEndOrMiddle(index: Int) {
     #expect(result.frame == tile(0, 0))
     #expect(result.guides.filter(\.isGap).count == 4)
 }
+
+@Test(arguments: Edge.allCases)
+func resizeMatchesOnlyDraggedAxes(edge: Edge) {
+    let original = tile(-400, -200)
+    let left = [.left, .topLeft, .bottomLeft].contains(edge)
+    let bottom = [.bottom, .bottomLeft, .bottomRight].contains(edge)
+    let width = edge != .top && edge != .bottom
+    let height = edge != .left && edge != .right
+    let result = Snapping.resize(
+        original, edge: edge, by: CGPoint(x: left ? -28 : 28, y: bottom ? -24 : 24), in: desktop,
+        near: [tile(-125, -200, 232, 168)])
+    #expect(result.frame.width == (width ? 232 : 200))
+    #expect(result.frame.height == (height ? 168 : 140))
+    #expect(left ? result.frame.maxX == original.maxX : result.frame.minX == original.minX)
+    #expect(bottom ? result.frame.maxY == original.maxY : result.frame.minY == original.minY)
+    #expect(result.guides.count == (width && height ? 4 : 2))
+    #expect(result.guides.allSatisfy { $0.kind == .dimension })
+}
+
+@Test func resizeMatchesIndependentNeighborsAndBreaksTiesByDistance() {
+    let result = Snapping.resize(
+        tile(0, 0), edge: .topRight, by: CGPoint(x: 26, y: 22), in: desktop,
+        near: [tile(500, 0, 224, 180), tile(270, 0, 228, 190), tile(0, 200, 240, 168)])
+    #expect(result.frame == tile(0, 0, 228, 168))
+    #expect(result.guides.count == 4)
+    #expect(result.guides.filter { $0.end.x - $0.start.x == 228 }.count == 2)
+    #expect(result.guides.filter { $0.end.y - $0.start.y == 168 }.count == 2)
+}
+
+@Test func resizeSkipsDistantOrImpossibleTargets() {
+    let bounds = tile(0, 0, 900, 600)
+    let result = Snapping.resize(
+        tile(690, 0), edge: .topRight, by: CGPoint(x: 8, y: -20), in: bounds,
+        near: [
+            tile(0, 0, 208, 120), tile(450, 0, 211, 118), tile(410, 0, 201, 127), tile(430, 0, 219, 40),
+            tile(910, 0, 208, 120),
+        ])
+    #expect(result.frame == tile(690, 0, 208, 120))
+    #expect(result.guides.isEmpty)
+}
+
+@Test func shortcutIsOptInForExistingLayouts() throws {
+    var preferences = Preferences()
+    #expect(preferences.createShortcut == nil)
+    #expect(preferences.glassTransparency == 100)
+    preferences.glassTransparency = 65
+    let old = try JSONEncoder().encode(preferences)
+    #expect(!String(decoding: old, as: UTF8.self).contains("createShortcut"))
+    var restored = try JSONDecoder().decode(Preferences.self, from: old)
+    #expect(restored.createShortcut == nil && restored.glassTransparency == 65)
+    let shortcut = CreateShortcut(code: 45, modifiers: 0xC0000, key: "N")
+    restored.createShortcut = shortcut
+    let updated = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(restored))
+    #expect(updated.createShortcut == shortcut)
+}

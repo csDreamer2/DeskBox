@@ -43,7 +43,7 @@ private final class GuideCanvas: NSView {
             let b = CGPoint(x: line.end.x - origin.x, y: line.end.y - origin.y)
             path.move(to: a)
             path.line(to: b)
-            if line.isGap {
+            if line.kind != .edge {
                 let x: CGFloat = a.x == b.x ? 5 : 0
                 let y: CGFloat = a.y == b.y ? 5 : 0
                 for end in [a, b] {
@@ -52,11 +52,15 @@ private final class GuideCanvas: NSView {
                 }
             }
             path.lineCapStyle = .round
-            path.lineWidth = line.isGap ? 3.5 : 2.5
+            path.lineWidth = line.kind == .edge ? 2.5 : 3.5
             NSColor.white.withAlphaComponent(0.74).setStroke()
             path.stroke()
-            path.lineWidth = line.isGap ? 2 : 1.25
-            (line.isGap ? NSColor.systemRed : NSColor.systemBlue).setStroke()
+            path.lineWidth = line.kind == .edge ? 1.25 : 2
+            switch line.kind {
+            case .edge: NSColor.systemBlue.setStroke()
+            case .gap: NSColor.systemRed.setStroke()
+            case .dimension: NSColor.systemTeal.setStroke()
+            }
             path.stroke()
         }
     }

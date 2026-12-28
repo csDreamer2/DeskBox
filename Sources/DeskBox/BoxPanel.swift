@@ -116,7 +116,7 @@ final class BoxView: NSView, NSTextFieldDelegate {
         hint.alignment = .center
         hint.textColor = .secondaryLabelColor
         hint.font = .systemFont(ofSize: 12)
-        // The content stays attached to the window across all material transitions.
+        // Reuse this exact grid, selection and scroll view across material changes.
         addSubview(content)
         progress.font = .monospacedDigitSystemFont(ofSize: 11, weight: .medium)
         progress.alignment = .center
@@ -161,7 +161,7 @@ final class BoxView: NSView, NSTextFieldDelegate {
         title.alignment = centered ? .center : .left
         if !editing { title.setAccessibilityHelp(titleHelp) }
         grid.scroll.isHidden = collapsed
-        separator.isHidden = collapsed || transparent
+        separator.isHidden = collapsed || transparent || background is GlassSurface
         progress.isHidden = collapsed || progress.stringValue.isEmpty
         window?.isMovable = !pinned
         window?.invalidateCursorRects(for: self)
@@ -169,13 +169,19 @@ final class BoxView: NSView, NSTextFieldDelegate {
     }
 
     func refreshGlass() {
-        (background as? GlassSurface)?.setTransparency(owner?.app.preferences.glassTransparency ?? 65)
+        (background as? GlassSurface)?.setTransparency(
+            owner?.app.preferences.glassTransparency ?? Preferences().glassTransparency)
     }
 
     func apply(
         _ style: Material, reduce: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
     ) {
         let previous = background
+        let glass = style == .glass && !reduce
+        if let surface = previous as? GlassSurface {
+            surface.glass.contentView = nil
+            addSubview(content)
+        }
         opaqueFallback = reduce
         if reduce || style == .clear {
             let plain = NSView()
@@ -187,7 +193,7 @@ final class BoxView: NSView, NSTextFieldDelegate {
             }
             background = plain
         } else if style == .glass {
-            background = GlassSurface(frame: bounds)
+            background = GlassSurface(frame: bounds, content: content)
             refreshGlass()
         } else {
             let blur = NSVisualEffectView()
@@ -198,11 +204,17 @@ final class BoxView: NSView, NSTextFieldDelegate {
         }
         background.frame = bounds
         background.autoresizingMask = [.width, .height]
-        addSubview(background, positioned: .below, relativeTo: content)
+        if glass {
+            addSubview(background)
+        } else {
+            addSubview(background, positioned: .below, relativeTo: content)
+        }
         previous.removeFromSuperview()
-        let clear = (style == .clear || style == .glass) && !reduce
+        window?.hasShadow = glass
+        layer?.cornerRadius = glass ? 22 : 20
+        let clear = style == .clear && !reduce
         transparent = clear
-        separator.isHidden = clear || collapsed
+        separator.isHidden = clear || collapsed || glass
         grid.clear = clear
         for label in [title, hint] {
             label.textColor = clear ? .white : (label === title ? .labelColor : .secondaryLabelColor)
@@ -219,7 +231,7 @@ final class BoxView: NSView, NSTextFieldDelegate {
         for view in [title, hint, collapse, more, symbol, progress] {
             view.wantsLayer = true
             view.layer?.backgroundColor =
-                clear ? NSColor.black.withAlphaComponent(style == .glass ? 0.21 : 0.38).cgColor : nil
+                clear ? NSColor.black.withAlphaComponent(0.38).cgColor : nil
             view.layer?.cornerRadius = view is NSButton ? 14 : 6
         }
         highlight(false)
@@ -242,7 +254,7 @@ final class BoxView: NSView, NSTextFieldDelegate {
         let w = bounds.width
         let h = bounds.height
         background.frame = bounds
-        content.frame = bounds
+        if content.superview === self { content.frame = bounds }
         collapse.frame = CGRect(x: 10, y: h - 34, width: 28, height: 28)
         more.frame = CGRect(x: w - 38, y: h - 34, width: 28, height: 28)
         let inset: CGFloat = 42
@@ -390,24 +402,24 @@ final class BoxView: NSView, NSTextFieldDelegate {
 
     func dragPanel(by delta: CGPoint, within screen: CGRect, snapping: Bool = true) {
         guard let drag, let window, let owner else { return }
-        let frame: CGRect
+        let peers = snapping ? owner.app.peers(of: owner) : []
+        let bounds = drag.edge == nil ? screen : drag.screen
+        let result: SnapResult
         if let edge = drag.edge {
-            frame = edge.resize(drag.frame, by: delta, within: drag.screen)
+            result = Snapping.resize(drag.frame, edge: edge, by: delta, in: bounds, near: peers)
             trackEdge(edge)
         } else {
             let raw = drag.frame.offsetBy(dx: delta.x, dy: delta.y)
-            let result = Snapping.move(
-                raw, collapsed: collapsed, in: screen, near: snapping ? owner.app.peers(of: owner) : [])
-            frame = result.frame
-            if result.guides.isEmpty {
-                if overlay?.isVisible == true { overlay?.orderOut(nil) }
-            } else {
-                if overlay == nil { overlay = GuideOverlay(screen: screen, level: window.level) }
-                overlay?.show(result.guides, screen: screen)
-            }
+            result = Snapping.move(raw, collapsed: collapsed, in: bounds, near: peers)
         }
-        if owner.expandedFrame != frame {
-            owner.setExpandedFrame(frame, display: false)
+        if result.guides.isEmpty {
+            if overlay?.isVisible == true { overlay?.orderOut(nil) }
+        } else {
+            if overlay == nil { overlay = GuideOverlay(screen: bounds, level: window.level) }
+            overlay?.show(result.guides, screen: bounds)
+        }
+        if owner.expandedFrame != result.frame {
+            owner.setExpandedFrame(result.frame, display: false)
             if drag.edge != nil { window.invalidateCursorRects(for: self) }
         }
     }

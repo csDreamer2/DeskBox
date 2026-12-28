@@ -10,6 +10,16 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
     private(set) var boxes: [BoxController] = []
     private(set) var preferences = Preferences()
     private var settings: SettingsPanel?
+    private var createItem: NSMenuItem?
+    private(set) var shortcutError: String?
+    private lazy var newBoxKey = NewBoxHotKey { [weak self] in
+        guard let self, NSApp.modalWindow == nil else { return }
+        if self.settings?.recording == true {
+            self.settings?.stopRecording()
+            return
+        }
+        self.createBox()
+    }
 
     private var ready = false
     private var notice: Task<Void, Never>?
@@ -53,7 +63,8 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
         }
 
         let menu = NSMenu(title: DeskBoxInfo.name)
-        let create = menu.addItem(withTitle: "新建盒子", action: #selector(createBox), keyEquivalent: "n")
+        let create = menu.addItem(withTitle: "新建盒子", action: #selector(createBox), keyEquivalent: "")
+        createItem = create
         create.target = self
         create.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
         menu.addItem(withTitle: "找回盒子", action: #selector(revealBoxes), keyEquivalent: "").target = self
@@ -110,6 +121,9 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
             }
             placeDisconnectedBoxes()
             ready = true
+            if let shortcut = preferences.createShortcut {
+                do { try installShortcut(shortcut) } catch { shortcutError = error.localizedDescription }
+            }
             if zip(records, boxes).contains(where: {
                 $0.name != $1.box.name || $0.relativeFrame != $1.box.relativeFrame
                     || $0.order != $1.box.order || $0.orderKeys != $1.box.orderKeys
@@ -135,6 +149,20 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.checkMenuAndQuit() }
             }
         #endif
+    }
+
+    private func installShortcut(_ shortcut: CreateShortcut?) throws {
+        try shortcut?.validate()
+        if !isolated { try newBoxKey.change(to: shortcut) }
+        createItem?.keyEquivalent = shortcut?.key.lowercased() ?? ""
+        createItem?.keyEquivalentModifierMask = shortcut?.flags ?? []
+        shortcutError = nil
+    }
+
+    func setCreateShortcut(_ shortcut: CreateShortcut?) throws {
+        try installShortcut(shortcut)
+        preferences.createShortcut = shortcut
+        save()
     }
 
     func peers(of owner: BoxController) -> [CGRect] {
@@ -297,6 +325,7 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        newBoxKey.stop()
         settings?.saveIfNeeded()
         for controller in boxes { controller.close() }
         if isolated { try? FileManager.default.removeItem(at: scratch) }
@@ -511,8 +540,12 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
                 !list.visibleRect.isEmpty, list.visibleItems().count == 1,
                 FileManager.default.fileExists(atPath: alias.path)
             else { throw BoxError("切换外观后面板或内容缺失") }
-            guard list.visibleItems().first === cell, first.view.content.superview === first.view,
-                first.view.subviews.last === first.view.content, first.view.subviews.count == 2,
+            let surface = first.view.subviews.first as? GlassSurface
+            let mounted =
+                surface.map { $0.glass.contentView === first.view.content && $0.glass.style == .regular }
+                ?? (first.view.content.superview === first.view
+                    && first.view.subviews.last === first.view.content)
+            guard list.visibleItems().first === cell, mounted, first.view.content.window === first.window,
                 !cell.view.isHiddenOrHasHiddenAncestor, cell.view.alphaValue == 1,
                 !other.contains(
                     first.window.convertPoint(toScreen: list.convert(CGPoint(x: 50, y: 36), to: nil)))

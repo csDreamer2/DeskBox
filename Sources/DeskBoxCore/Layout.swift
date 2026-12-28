@@ -21,8 +21,21 @@ public enum IconSize: String, CaseIterable, Codable, Sendable {
     public var rowHeight: CGFloat { points + 32 }
 }
 
+public struct CreateShortcut: Codable, Equatable, Sendable {
+    public let code: UInt16
+    public let modifiers: UInt
+    public let key: String
+
+    public init(code: UInt16, modifiers: UInt, key: String) {
+        self.code = code
+        self.modifiers = modifiers
+        self.key = key
+    }
+}
+
 public struct Preferences: Codable, Sendable {
-    public var glassTransparency = 65
+    public var createShortcut: CreateShortcut?
+    public var glassTransparency = 100
     public var size = CGSize(width: 360, height: 240)
     public var style = Material.clear
     public var icons = IconSize.medium
