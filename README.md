@@ -8,7 +8,7 @@ A native Mac desktop organizer for files and app shortcuts. Built with Swift and
 
 [下载安装包](https://github.com/csDreamer2/DeskBox/releases/latest) · [从源码构建](#从源码构建) · [性能实测](#性能实测) · [MIT](LICENSE)
 
-**macOS 26+ · Apple Silicon · 0.8.1**
+**macOS 26+ · Apple Silicon · 0.8.2**
 
 </div>
 
@@ -21,7 +21,7 @@ A native Mac desktop organizer for files and app shortcuts. Built with Swift and
 
 ## 安装与首次使用
 
-1. 从 [GitHub Releases](https://github.com/csDreamer2/DeskBox/releases) 下载 `DeskBox-0.8.1-arm64.dmg`。更新前请先从菜单栏退出旧版。
+1. 从 [GitHub Releases](https://github.com/csDreamer2/DeskBox/releases) 下载 `DeskBox-0.8.2-arm64.dmg`。更新前请先从菜单栏退出旧版。
 2. 双击镜像，把 **DeskBox** 拖到 **Applications（应用程序）**，推出镜像后从「应用程序」打开。应用采用本地临时签名，未做 Apple 公证。若系统阻止打开，可按下文从源码构建。
 3. 点击「新建盒子」，输入名称后按回车。第一个盒子默认透明，后续新建会沿用最近调整的外观、展开尺寸和图标大小。关闭启动面板后，DeskBox 留在屏幕顶部菜单栏，Dock 不显示图标。在全屏应用中请先切回普通桌面。
 4. 需要开机后自动恢复时，点击菜单栏的盒子图标，勾选 **登录时自动启动**。此项默认关闭，若显示「待允许」，点击进入系统设置完成授权。再次点击已勾选的选项即可关闭。
@@ -42,6 +42,7 @@ A native Mac desktop organizer for files and app shortcuts. Built with Swift and
 | 玻璃透明度 | 从菜单栏「设置…」或「··· → 外观 → 液态玻璃设置…」拖动滑块，点击「重置玻璃」恢复 100% 原生材质，向左拖动可加深底色。升级保留原有百分比。系统「降低透明度」优先。 |
 | 稳定桌面切换 | 在「设置…」中默认开启，减少四指横滑切换桌面时液态玻璃短暂发黑的现象。使用壁纸缩略图作为玻璃底图。需要透过玻璃看到实时画面时，可关闭此项。 |
 | 打开与排序 | 双击打开，右键在 Finder 中显示。拖动图标按插入线重新排序，内容超出时纵向滚动。 |
+| 调度中心 | 四指上滑进入调度中心后，盒子和吸附参考线随系统隐藏。左右浏览桌面时保持隐藏，回到普通桌面后重新显示。 |
 | 找回盒子 | 菜单栏 → 找回盒子，刷新内容并尽量错开重叠的未固定盒子。再次打开应用也能看到启动面板。 |
 | 取回文件 | 「··· → 在 Finder 中打开文件夹」，将文件移到需要的位置。移除盒子后，Finder 也会显示保留的目录。 |
 

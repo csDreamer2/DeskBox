@@ -521,6 +521,14 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
         print("PASS: batch cancellation, retry and renamed file order")
     }
 
+    private func verifyDesktopBehavior(_ panel: BoxPanel) throws {
+        let behavior = panel.collectionBehavior
+        guard behavior.contains([.canJoinAllSpaces, .transient, .ignoresCycle, .fullScreenNone]),
+            behavior.isDisjoint(with: [.stationary, .managed, .moveToActiveSpace]),
+            panel.level.rawValue == Int(CGWindowLevelForKey(.desktopIconWindow)) + 1
+        else { throw BoxError("桌面盒子的调度中心行为或窗口层级异常") }
+    }
+
     private func verifyStyleChange(_ first: BoxController) throws {
         // Model the reported case: a single application alias under a second, empty box.
         let alias = try storage.importItem(
@@ -546,6 +554,7 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
             styles.performActionForItem(at: styles.index(of: action))
             first.view.layoutSubtreeIfNeeded()
             first.window.displayIfNeeded()
+            try verifyDesktopBehavior(first.window)
             guard first.box.style == style, first.window.isVisible, second.window.isVisible,
                 first.window.frame == initial, second.window.frame == other, second.box.style == .clear,
                 list.window === first.window, !list.isHiddenOrHasHiddenAncestor,
@@ -564,6 +573,7 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
                     first.window.convertPoint(toScreen: list.convert(CGPoint(x: 50, y: 36), to: nil)))
             else { throw BoxError("切换外观改变了图标的层级、位置或可见性") }
         }
+        print("PASS: Mission Control exclusion and desktop level across all materials")
         #if DEBUG
             try checkCustomization(first, second)
         #endif
@@ -632,6 +642,7 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
         else { throw BoxError("未保存标题栏设置") }
         let restored = BoxController(box: saved, app: self)
         defer { restored.close() }
+        try verifyDesktopBehavior(restored.window)
         guard restored.window.frame == panel.frame, restored.view.grid.scroll.isHidden,
             !restored.window.isMovable, restored.view.title.alignment == .left
         else { throw BoxError("未能恢复收起状态") }

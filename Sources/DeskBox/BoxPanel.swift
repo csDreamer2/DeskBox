@@ -32,6 +32,11 @@ extension Edge {
 }
 
 final class BoxPanel: NSPanel {
+    // Keep panels and guides on ordinary Spaces, but let Mission Control hide both.
+    static let desktopBehavior: NSWindow.CollectionBehavior = [
+        .canJoinAllSpaces, .transient, .ignoresCycle, .fullScreenNone,
+    ]
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 
@@ -49,7 +54,7 @@ final class BoxPanel: NSPanel {
         hasShadow = false
         backgroundColor = .clear
         level = .init(rawValue: Int(CGWindowLevelForKey(.desktopIconWindow)) + 1)
-        collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenNone]
+        collectionBehavior = Self.desktopBehavior
         animationBehavior = .none
     }
 }
