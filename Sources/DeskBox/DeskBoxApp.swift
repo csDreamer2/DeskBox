@@ -7,6 +7,7 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
     private var launchPanel: LaunchPanel?
     private lazy var login = LoginItem(isolated: isolated)
     private var statusItem: NSStatusItem?
+    private let appMenu = NSMenu(title: DeskBoxInfo.name)
     private lazy var overview = MissionControl { [weak self] visible in
         self?.setOverviewVisible(visible)
     }
@@ -69,26 +70,10 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let loginLaunch = LoginItem.isLoginLaunch(NSAppleEventManager.shared().currentAppleEvent)
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        statusItem = item
-        if let button = item.button {
-            if let icon = NSImage(systemSymbolName: "shippingbox", accessibilityDescription: DeskBoxInfo.name)
-            {
-                icon.isTemplate = true
-                button.image = icon
-                button.imagePosition = .imageLeading
-            } else {
-                button.title = DeskBoxInfo.name
-            }
-            button.toolTip = DeskBoxInfo.name
-            button.setAccessibilityLabel(DeskBoxInfo.name)
-        }
-
-        let menu = NSMenu(title: DeskBoxInfo.name)
+        let menu = appMenu
         let create = menu.addItem(withTitle: "新建盒子", action: #selector(createBox), keyEquivalent: "")
         createItem = create
         create.target = self
-        create.image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
         menu.addItem(withTitle: "找回盒子", action: #selector(revealBoxes), keyEquivalent: "").target = self
         menu.addItem(withTitle: "打开收纳目录", action: #selector(openRoot), keyEquivalent: "").target = self
         menu.addItem(.separator())
@@ -103,9 +88,7 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
         #if DESKBOX_BENCHMARK
             // Temporary panels must not accept real files or expose their ephemeral storage.
             while menu.items.count > 1 { menu.removeItem(at: 0) }
-            item.button?.toolTip = "DeskBox 性能测试"
         #endif
-        item.menu = menu
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(appearanceChanged),
             name: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil)
@@ -157,6 +140,8 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
             NSAlert(error: BoxError("布局无法读取，已暂停写入以保护原配置。\n\(error.localizedDescription)")).runModal()
         }
 
+        updateMenuBar()
+
         // Release unused allocations from AppKit and icon decoding once after bulk restore.
         if boxes.count > 1 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
@@ -171,6 +156,43 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.checkMenuAndQuit() }
             }
         #endif
+    }
+
+    private func updateMenuBar() {
+        if let statusItem {
+            statusItem.isVisible = preferences.showsMenuBarIcon
+            return
+        }
+        guard preferences.showsMenuBarIcon else { return }
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem = item
+        if let button = item.button {
+            if let icon = NSImage(systemSymbolName: "shippingbox", accessibilityDescription: DeskBoxInfo.name)
+            {
+                icon.isTemplate = true
+                button.image = icon
+                button.imagePosition = .imageLeading
+            } else {
+                button.title = DeskBoxInfo.name
+            }
+            button.toolTip = DeskBoxInfo.name
+            button.setAccessibilityLabel(DeskBoxInfo.name)
+        }
+
+        item.menu = appMenu
+        #if DESKBOX_BENCHMARK
+            item.button?.toolTip = "DeskBox 性能测试"
+        #endif
+    }
+
+    func setMenuBarIconVisible(_ visible: Bool) {
+        preferences.menuBarIconHidden = !visible
+        updateMenuBar()
+        save()
+    }
+
+    @objc func showAppMenu(_ sender: NSButton) {
+        appMenu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY), in: sender)
     }
 
     private func installShortcut(_ shortcut: CreateShortcut?) throws {
@@ -402,9 +424,25 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
             }
             print("PASS: login menu states and launch event detection (isolated)")
             guard let launchPanel, launchPanel.isVisible else { throw BoxError("启动窗口未显示") }
+            guard let create = menu.item(withTitle: "新建盒子"), let settingsItem = menu.item(withTitle: "设置…"),
+                create.image == nil, settingsItem.image == nil,
+                create.indentationLevel == settingsItem.indentationLevel,
+                create.target === self, settingsItem.target === self
+            else { throw BoxError("菜单标题的缩进不一致") }
+            menu.performActionForItem(at: menu.index(of: settingsItem))
+            guard let settings, settings.menuBarIcon.state == .on else { throw BoxError("菜单栏图标应默认显示") }
+            settings.menuBarIcon.performClick(nil)
+            guard !item.isVisible, try !storage.loadLayout().preferences.showsMenuBarIcon else {
+                throw BoxError("未隐藏菜单栏图标或未保存设置")
+            }
+            settings.close()
             launchPanel.close()
             _ = applicationShouldHandleReopen(NSApp, hasVisibleWindows: false)
             guard launchPanel.isVisible else { throw BoxError("重新打开失败") }
+            guard launchPanel.more.target === self, launchPanel.more.action == #selector(showAppMenu(_:)),
+                launchPanel.more.window === launchPanel, !launchPanel.more.isHiddenOrHasHiddenAncestor,
+                appMenu === menu, !item.isVisible
+            else { throw BoxError("无盒子时无法重新进入菜单") }
             launchPanel.create.performClick(nil)
             guard !launchPanel.isVisible else { throw BoxError("创建后启动窗口未收起") }
             guard let first = boxes.first, first.folder != nil, first.window.isVisible,
@@ -413,6 +451,19 @@ final class DeskBoxApp: NSObject, NSApplicationDelegate {
             else { throw BoxError("面板创建或编辑失败") }
             first.view.title.currentEditor()?.string = "示例"
             first.window.makeFirstResponder(nil)
+            let context = first.menu()
+            guard let restore = context.item(withTitle: "DeskBox 设置…") else { throw BoxError("盒子菜单缺少设置") }
+            context.performActionForItem(at: context.index(of: restore))
+            guard settings.isVisible, settings.menuBarIcon.state == .off else { throw BoxError("隐藏后无法找回设置") }
+            settings.menuBarIcon.performClick(nil)
+            settings.close()
+            guard item.isVisible, item.menu === menu, try storage.loadLayout().preferences.showsMenuBarIcon
+            else {
+                throw BoxError("未能恢复菜单栏图标和菜单")
+            }
+            print(
+                "PASS: consistent menu indentation, hide, reopen without boxes, create, restore from box settings"
+            )
             try verifyStyleChange(first)
             let original = first.window.frame
             let resized = Edge.topRight.resize(

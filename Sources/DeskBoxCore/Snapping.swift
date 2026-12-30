@@ -95,62 +95,81 @@ public enum Snapping {
             }
             return (offset, lines)
         }
+
+        /// Compare both edge coordinates as well as the length. Only the
+        /// dragged side can move, so reject corrections clipped by Edge.resize.
+        func resizeTarget(
+            _ raw: CGRect, edge: Edge, fromLow: Bool, screen: CGRect,
+            peers: [(frame: CGRect, distance: CGFloat)]
+        ) -> ResizeTarget? {
+            let position = fromLow ? low(raw) : high(raw)
+            var best: ResizeTarget?
+            var score = (tolerance, CGFloat.infinity, 1)
+            for (peer, distance) in peers {
+                func consider(_ delta: CGFloat, dimension: Bool) {
+                    let rank = (abs(delta), distance, dimension ? 0 : 1)
+                    guard rank < score else { return }
+                    let adjusted = edge.resize(raw, by: point(delta, 0), within: screen)
+                    let actual = fromLow ? low(adjusted) : high(adjusted)
+                    guard abs(actual - (position + delta)) < 0.001 else { return }
+                    score = rank
+                    best = ResizeTarget(delta: delta, peer: peer, dimension: dimension)
+                }
+                consider(low(peer) - position, dimension: false)
+                consider(high(peer) - position, dimension: false)
+                let difference = (high(peer) - low(peer)) - (high(raw) - low(raw))
+                consider(fromLow ? -difference : difference, dimension: true)
+            }
+            return best
+        }
+
+        func resizeGuides(_ target: ResizeTarget?, frame: CGRect, fromLow: Bool) -> [Guide] {
+            guard let target else { return [] }
+            if target.dimension {
+                return [frame, target.peer].map { rect in
+                    let across = self == .x ? cross.low(rect) + 10 : cross.high(rect) - 10
+                    return Guide(
+                        start: point(low(rect), across), end: point(high(rect), across), kind: .dimension)
+                }
+            }
+            let position = fromLow ? low(frame) : high(frame)
+            let start = min(cross.low(frame), cross.low(target.peer))
+            let end = max(cross.high(frame), cross.high(target.peer))
+            return [Guide(start: point(position, start), end: point(position, end), kind: .edge)]
+        }
     }
 
-    /// Match only the dimensions controlled by the dragged edge. Reuse Edge.resize
-    /// for the final correction so the fixed edge, minimum and screen limits agree.
+    private struct ResizeTarget {
+        let delta: CGFloat
+        let peer: CGRect
+        let dimension: Bool
+    }
+
     public static func resize(
         _ original: CGRect, edge: Edge, by delta: CGPoint,
         in screen: CGRect, near frames: [CGRect]
     ) -> SnapResult {
         let raw = edge.resize(original, by: delta, within: screen)
-        let left = [.left, .topLeft, .bottomLeft].contains(edge)
-        let bottom = [.bottom, .bottomLeft, .bottomRight].contains(edge)
-        let horizontal = edge != .top && edge != .bottom
-        let vertical = edge != .left && edge != .right
-        var widthPeer: CGRect?
-        var heightPeer: CGRect?
-        var bestWidth = (tolerance, CGFloat.infinity)
-        var bestHeight = bestWidth
-        for peer in frames where screen.intersects(peer) {
+        let peers = frames.compactMap { peer -> (frame: CGRect, distance: CGFloat)? in
+            guard screen.intersects(peer) else { return nil }
             let dx = max(0, peer.minX - raw.maxX, raw.minX - peer.maxX)
             let dy = max(0, peer.minY - raw.maxY, raw.minY - peer.maxY)
             let distance = hypot(dx, dy)
-            guard distance <= 320 else { continue }
-            let dw = peer.width - raw.width
-            let dh = peer.height - raw.height
-            if horizontal, (abs(dw), distance) < bestWidth,
-                edge.resize(raw, by: CGPoint(x: left ? -dw : dw, y: 0), within: screen).width == peer.width
-            {
-                widthPeer = peer
-                bestWidth = (abs(dw), distance)
-            }
-            if vertical, (abs(dh), distance) < bestHeight,
-                edge.resize(raw, by: CGPoint(x: 0, y: bottom ? -dh : dh), within: screen).height
-                    == peer.height
-            {
-                heightPeer = peer
-                bestHeight = (abs(dh), distance)
-            }
+            return distance <= 320 ? (peer, distance) : nil
         }
-        let dw = (widthPeer?.width ?? raw.width) - raw.width
-        let dh = (heightPeer?.height ?? raw.height) - raw.height
-        let frame = edge.resize(raw, by: CGPoint(x: left ? -dw : dw, y: bottom ? -dh : dh), within: screen)
-        var guides = [Guide]()
-        if let widthPeer {
-            for r in [frame, widthPeer] {
-                let y = r.minY + 10
-                guides.append(
-                    Guide(start: CGPoint(x: r.minX, y: y), end: CGPoint(x: r.maxX, y: y), kind: .dimension))
-            }
-        }
-        if let heightPeer {
-            for r in [frame, heightPeer] {
-                let x = r.maxX - 10
-                guides.append(
-                    Guide(start: CGPoint(x: x, y: r.minY), end: CGPoint(x: x, y: r.maxY), kind: .dimension))
-            }
-        }
+        guard !peers.isEmpty else { return SnapResult(frame: raw, guides: []) }
+        let left = [.left, .topLeft, .bottomLeft].contains(edge)
+        let bottom = [.bottom, .bottomLeft, .bottomRight].contains(edge)
+        let x =
+            edge == .top || edge == .bottom
+            ? nil : Axis.x.resizeTarget(raw, edge: edge, fromLow: left, screen: screen, peers: peers)
+        let y =
+            edge == .left || edge == .right
+            ? nil : Axis.y.resizeTarget(raw, edge: edge, fromLow: bottom, screen: screen, peers: peers)
+        let frame = edge.resize(raw, by: CGPoint(x: x?.delta ?? 0, y: y?.delta ?? 0), within: screen)
+        let guides =
+            Axis.x.resizeGuides(x, frame: frame, fromLow: left)
+            + Axis.y.resizeGuides(y, frame: frame, fromLow: bottom)
         return SnapResult(frame: frame, guides: guides)
     }
 

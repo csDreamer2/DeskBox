@@ -241,9 +241,6 @@ final class BoxController: NSObject {
             choice.target = self
             choice.state = box.style == material ? .on : .off
         }
-        styles.addItem(.separator())
-        styles.addItem(withTitle: "液态玻璃设置…", action: #selector(DeskBoxApp.showSettings), keyEquivalent: "")
-            .target = app
         menu.addItem(withTitle: "外观", action: nil, keyEquivalent: "").submenu = styles
         let icons = NSMenu()
         for size in IconSize.allCases {
@@ -253,6 +250,8 @@ final class BoxController: NSObject {
             choice.state = box.iconSize == size ? .on : .off
         }
         menu.addItem(withTitle: "图标大小", action: nil, keyEquivalent: "").submenu = icons
+        menu.addItem(withTitle: "DeskBox 设置…", action: #selector(DeskBoxApp.showSettings), keyEquivalent: "")
+            .target = app
         menu.addItem(.separator())
         add("在 Finder 中打开文件夹", #selector(reveal), enabled: folder != nil)
         if folder == nil { add("重新连接", #selector(reconnect)) }

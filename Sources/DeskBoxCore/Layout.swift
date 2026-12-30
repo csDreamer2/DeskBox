@@ -35,6 +35,8 @@ public struct CreateShortcut: Codable, Equatable, Sendable {
 
 public struct Preferences: Codable, Sendable {
     public var createShortcut: CreateShortcut?
+    public var menuBarIconHidden: Bool?
+    public var showsMenuBarIcon: Bool { menuBarIconHidden != true }
     public var stableGlass: Bool?
     public var stabilizesGlass: Bool { stableGlass ?? true }
     public var glassTransparency = 100

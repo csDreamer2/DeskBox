@@ -189,3 +189,81 @@ func resizeMatchesOnlyDraggedAxes(edge: Edge) {
     let updated = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(restored))
     #expect(updated.createShortcut == shortcut)
 }
+
+@Test(arguments: Edge.allCases)
+func resizingSmallBoxAlignsWithLargerBoxesWithoutMatchingSize(edge: Edge) {
+    let small = tile(0, 0)
+    let left = [.left, .topLeft, .bottomLeft].contains(edge)
+    let bottom = [.bottom, .bottomLeft, .bottomRight].contains(edge)
+    let horizontal = edge != .top && edge != .bottom
+    let vertical = edge != .left && edge != .right
+    let above = tile(left ? -36 : -194, 240, 430, 260)
+    let beside = tile(330, bottom ? -32 : -188, 410, 360)
+    let result = Snapping.resize(
+        small, edge: edge, by: CGPoint(x: left ? -30 : 30, y: bottom ? -27 : 27),
+        in: desktop, near: [above, beside])
+    let expected = edge.resize(small, by: CGPoint(x: left ? -36 : 36, y: bottom ? -32 : 32), within: desktop)
+    #expect(result.frame == expected)
+    #expect(result.guides.count == (horizontal && vertical ? 2 : 1))
+    #expect(result.guides.allSatisfy { $0.kind == .edge })
+    if horizontal {
+        let x = left ? above.minX : above.maxX
+        #expect(
+            result.guides.contains {
+                $0.start == CGPoint(x: x, y: expected.minY) && $0.end == CGPoint(x: x, y: above.maxY)
+            })
+    }
+    if vertical {
+        let y = bottom ? beside.minY : beside.maxY
+        #expect(
+            result.guides.contains {
+                $0.start == CGPoint(x: expected.minX, y: y) && $0.end == CGPoint(x: beside.maxX, y: y)
+            })
+    }
+}
+
+@Test func alignFacingEdgesAndCombineWithHeightMatch() {
+    let result = Snapping.resize(
+        tile(0, 0), edge: .topRight, by: CGPoint(x: 32, y: 31), in: desktop,
+        near: [tile(235, -100, 480, 480), tile(15, 250, 236, 175)])
+    #expect(result.frame == tile(0, 0, 235, 175))
+    #expect(result.guides.filter { $0.kind == .dimension }.count == 2)
+    #expect(result.guides.contains { $0.kind == .edge && $0.start.x == 235 && $0.end.x == 235 })
+}
+
+@Test func resizeRespectsMinimumSizeScreenAndTolerance() {
+    let original = tile(0, 0)
+    for x: CGFloat in [157, 167] {
+        let result = Snapping.resize(
+            original, edge: .right, by: CGPoint(x: -40, y: 0), in: desktop,
+            near: [tile(x, 222, 420, 320)])
+        #expect(result.frame.width == 160 && result.guides.isEmpty)
+    }
+    let bounds = tile(0, 0, 800, 600)
+    let pinned = Snapping.resize(
+        tile(580, 220), edge: .right, by: CGPoint(x: 18, y: 0), in: bounds,
+        near: [tile(402, 400, 400, 140)])
+    #expect(pinned.frame == tile(580, 220, 218, 140) && pinned.guides.isEmpty)
+}
+
+@Test func moveUnequalBoxesByOneSide() {
+    let large = tile(-300, 50, 600, 400)
+    for expected in [tile(-300, -120), tile(100, -120), tile(350, 50), tile(350, 310)] {
+        let raw =
+            expected.minX < large.maxX
+            ? expected.offsetBy(dx: 5, dy: 0) : expected.offsetBy(dx: 0, dy: 5)
+        let result = Snapping.move(raw, collapsed: false, in: desktop, near: [large])
+        #expect(result.frame == expected)
+        #expect(result.guides.count == 1 && result.guides.first?.kind == .edge)
+    }
+}
+
+@Test func menuBarPreferenceDefaultsToVisibleAndPersistsWhenHidden() throws {
+    let data = try JSONEncoder().encode(Preferences())
+    #expect(!String(decoding: data, as: UTF8.self).contains("menuBarIconHidden"))
+    var prefs = try JSONDecoder().decode(Preferences.self, from: data)
+    #expect(prefs.showsMenuBarIcon)
+    prefs.menuBarIconHidden = true
+    let restored = try JSONDecoder().decode(Preferences.self, from: JSONEncoder().encode(prefs))
+    #expect(!restored.showsMenuBarIcon)
+}

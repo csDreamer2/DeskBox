@@ -297,6 +297,31 @@
                 view.mouseUp(with: try event(corner, .leftMouseUp))
                 guard view.overlay == nil else { throw BoxError("尺寸提示窗未释放") }
             }
+            if screen.width >= 760 && screen.height >= 540 {
+                // Put a narrow box below a wide one. Align only their right sides.
+                let small = frame.offsetBy(dx: 125, dy: 0)
+                let big = CGRect(x: frame.minX, y: frame.maxY + 24, width: 386, height: 260)
+                second.setExpandedFrame(big)
+                first.setExpandedFrame(small)
+                let handle = CGPoint(x: small.width - 3, y: small.height / 2)
+                view.mouseDown(with: try event(handle, .leftMouseDown))
+                let delta = CGPoint(x: big.maxX - small.maxX - 5, y: 0)
+                view.dragPanel(by: delta, within: screen)
+                guard first.window.frame.maxX == big.maxX, first.window.frame.minX == small.minX,
+                    first.window.frame.height == small.height, view.overlay?.isVisible == true
+                else { throw BoxError("不同大小的盒子未沿右边吸附") }
+                view.dragPanel(by: delta, within: screen, snapping: false)
+                guard first.window.frame.maxX == big.maxX - 5, view.overlay?.isVisible == false
+                else { throw BoxError("未能暂时关闭边缘吸附") }
+                view.dragPanel(by: delta, within: screen)
+                view.mouseUp(with: try event(handle, .leftMouseUp))
+                guard view.overlay == nil, first.box.frame(in: screen).maxX == big.maxX else {
+                    throw BoxError("松手后未保留右边对齐位置")
+                }
+                print(
+                    "PASS: single edge resize against larger panel, Option bypass and alignment saved on mouse up"
+                )
+            }
             print("PASS: inactive cursor tracking, glass slider, icon sizes, template and snap overlay")
         }
     }
